@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+*.egg/
+.pytest_cache/
+.coverage
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Freebuff artifacts
+.freebuff/
+
+# OS
+.DS_Store
+
+# Build artifacts
+build/
+dist/
+*.deb
+
+# Cardputer Zero specific
+*.metro
+*.sav
+*.state
