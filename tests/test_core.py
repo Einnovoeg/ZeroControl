@@ -207,3 +207,23 @@ class ControllerInputMapperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HatDpadTests(unittest.TestCase):
+    """An Xbox pad reports its d-pad as ABS_HAT0X/ABS_HAT0Y, not as buttons."""
+
+    def test_hat_right_presses_right_and_returns(self):
+        from zerocontrol.core import ABS_HAT0X, KEY_RIGHT
+
+        mapper = ControllerInputMapper()
+        down = mapper.handle_axis_event("pad", ABS_HAT0X, 1, -1, 1)
+        self.assertEqual([(t.key, t.pressed) for t in down], [(KEY_RIGHT, True)])
+        up = mapper.handle_axis_event("pad", ABS_HAT0X, 0, -1, 1)
+        self.assertEqual([(t.key, t.pressed) for t in up], [(KEY_RIGHT, False)])
+
+    def test_hat_up_presses_left(self):
+        from zerocontrol.core import ABS_HAT0Y, KEY_LEFT
+
+        mapper = ControllerInputMapper()
+        events = mapper.handle_axis_event("pad", ABS_HAT0Y, -1, -1, 1)
+        self.assertEqual([(t.key, t.pressed) for t in events], [(KEY_LEFT, True)])

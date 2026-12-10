@@ -50,6 +50,34 @@ Environment="{name}={link}"
 """
 
 
+def virtual_event_node(phys: str = "zerocontrol/virtual", timeout: float = 3.0) -> str:
+    """Path of the event node this program created, or "" if it never appeared.
+
+    The kernel gives uinput devices the next free event number, and
+    python-evdev's own ``UInput.device.path`` was wrong by one on the device
+    (it named the next node, so the launcher opened a path that did not exist
+    yet). ``phys`` is set by us and is unique, so the node is found through
+    sysfs instead of guessed.
+    """
+    import glob
+
+    deadline = time.monotonic() + timeout
+    while True:
+        for phys_path in glob.glob("/sys/class/input/event*/device/phys"):
+            try:
+                with open(phys_path, encoding="utf-8") as handle:
+                    if handle.read().strip() != phys:
+                        continue
+            except OSError:
+                continue
+            node = "/dev/input/" + phys_path.split("/")[4]
+            if os.path.exists(node):
+                return node
+        if time.monotonic() >= deadline:
+            return ""
+        time.sleep(0.1)
+
+
 def _systemctl(*args: str) -> bool:
     import subprocess
 
@@ -143,6 +171,10 @@ class LauncherKeyboard:
         self._device = None
         self._real_path = ""
         self._active = False
+        self._node = ""
+        # Unique per process, so a second instance (a test run while the
+        # service is up) never adopts the other one's event node.
+        self._phys = f"zerocontrol/virtual/{os.getpid()}"
         self._codes: dict[str, int] = {}
         deadline = time.monotonic() + wait
         while True:
@@ -191,11 +223,18 @@ class LauncherKeyboard:
             product=info.product,
             version=info.version,
             bustype=info.bustype,
-            phys="zerocontrol/virtual",
+            phys=self._phys,
         )
 
+        node = virtual_event_node(self._phys)
+        if not node:
+            self._device.close()
+            self._device = None
+            raise OSError("the virtual keyboard did not appear in /sys/class/input")
+        self._node = node
+
         try:
-            link_keyboard(os.path.realpath(self._device.device.path))
+            link_keyboard(node)
             write_dropin()
         except OSError:
             self._device.close()
@@ -247,7 +286,7 @@ class LauncherKeyboard:
     @property
     def device_path(self) -> str:
         """Event node of the virtual keyboard, or "" before setup."""
-        return getattr(self._device.device, "path", "") if self._device else ""
+        return self._node
 
     def emit(self, key: str, pressed: bool) -> None:
         if self._device is None:

@@ -15,6 +15,10 @@ Macro = namedtuple("Macro", ["name", "sequence", "delay"])
 # Controller button and axis constants
 ABS_X = "ABS_X"
 ABS_Y = "ABS_Y"
+#: D-pads that report as a hat switch instead of four buttons. An Xbox
+#: Wireless Controller does exactly that on this device (measured).
+ABS_HAT0X = "ABS_HAT0X"
+ABS_HAT0Y = "ABS_HAT0Y"
 BTN_DPAD_LEFT = "BTN_DPAD_LEFT"
 BTN_DPAD_RIGHT = "BTN_DPAD_RIGHT"
 BTN_DPAD_UP = "BTN_DPAD_UP"
@@ -45,7 +49,11 @@ KEY_HOME = "KEY_HOME"
 #: Launcher keys that repeat while the stick or d-pad keeps them held.
 REPEATING_KEYS = frozenset({KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT})
 
-#: Stick direction → launcher key. evdev reports "up" as negative ABS_Y.
+#: Axes that steer the launcher. The stick comes as ABS_X/ABS_Y and a d-pad
+#: that is a hat switch comes as ABS_HAT0X/ABS_HAT0Y.
+STEERING_AXES = (ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y)
+
+#: Axis direction → launcher key. evdev reports "up" as negative ABS_Y.
 #:
 #: The APPLaunch home screen only acts on LEFT, RIGHT and ENTER, so the stick
 #: has no vertical key: up presses KEY_LEFT (next item) and down presses
@@ -57,6 +65,10 @@ AXIS_DIRECTION_KEYS = {
     (ABS_X, -1): KEY_LEFT,
     (ABS_Y, 1): KEY_RIGHT,
     (ABS_Y, -1): KEY_LEFT,
+    (ABS_HAT0X, 1): KEY_RIGHT,
+    (ABS_HAT0X, -1): KEY_LEFT,
+    (ABS_HAT0Y, 1): KEY_RIGHT,
+    (ABS_HAT0Y, -1): KEY_LEFT,
 }
 
 class ControllerInputMapper:
@@ -188,8 +200,8 @@ class ControllerInputMapper:
 
         Each direction is handled independently:
 
-          ABS_X positive → KEY_RIGHT, ABS_X negative → KEY_LEFT
-          ABS_Y positive → KEY_RIGHT, ABS_Y negative → KEY_LEFT
+          ABS_X or ABS_HAT0X positive → KEY_RIGHT, negative → KEY_LEFT
+          ABS_Y or ABS_HAT0Y positive → KEY_RIGHT, negative → KEY_LEFT
 
         There is no vertical key because the APPLaunch home screen ignores
         KEY_UP and KEY_DOWN; see ``AXIS_DIRECTION_KEYS``.
@@ -212,7 +224,7 @@ class ControllerInputMapper:
         Returns:
             A list of KeyTransition objects (at most two: a release and a press).
         """
-        if axis not in (ABS_X, ABS_Y):
+        if axis not in STEERING_AXES:
             return []
         self.held_keys.setdefault(device, set())
         held_axis = self.held_axis_keys.setdefault(device, set())
@@ -246,7 +258,7 @@ class ControllerInputMapper:
         wanted = {
             AXIS_DIRECTION_KEYS[(held, sign)]
             for held, sign in state.items()
-            if held in (ABS_X, ABS_Y)
+            if held in STEERING_AXES
         } - keyboard_held
 
         transitions: list[KeyTransition] = []
@@ -453,6 +465,10 @@ class ControllerInputMapper:
           BTN_EAST, BTN_TR                → KEY_RIGHT (previous item)
           BTN_DPAD_LEFT, BTN_DPAD_UP      → KEY_LEFT
           BTN_DPAD_RIGHT, BTN_DPAD_DOWN   → KEY_RIGHT
+
+        A pad that names its face buttons BTN_A, BTN_B, BTN_X and BTN_Y is
+        translated to the positional names first, in
+        :func:`zerocontrol.backend.canonical_button`, so those buttons work too.
 
         Per-device remappings set via `map_button()` take priority over these defaults.
 

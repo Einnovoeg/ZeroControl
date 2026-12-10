@@ -106,3 +106,31 @@ class RealEvdevCodeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CanonicalButtonTests(unittest.TestCase):
+    """A pad that labels its buttons BTN_A..BTN_Y must reach the mapper's rules.
+
+    Measured on an Xbox Wireless Controller on the device: X and Y arrived as
+    BTN_X and BTN_Y and did nothing, because the mapper speaks evdev's
+    positional names.
+    """
+
+    def test_console_names_fold_onto_position_names(self):
+        self.assertEqual(backend.canonical_button("BTN_A"), "BTN_SOUTH")
+        self.assertEqual(backend.canonical_button("BTN_B"), "BTN_EAST")
+        self.assertEqual(backend.canonical_button("BTN_X"), "BTN_NORTH")
+        self.assertEqual(backend.canonical_button("BTN_Y"), "BTN_WEST")
+
+    def test_position_names_and_others_pass_through(self):
+        for name in ("BTN_SOUTH", "BTN_DPAD_UP", "BTN_TL", "KEY_ENTER"):
+            self.assertEqual(backend.canonical_button(name), name)
+
+    def test_every_alias_targets_a_mapped_button(self):
+        from zerocontrol.core import ControllerInputMapper
+
+        mapper = ControllerInputMapper()
+        for alias, target in backend.BUTTON_ALIASES.items():
+            self.assertIsNotNone(
+                mapper._map_controller_button(target), f"{alias} has no rule"
+            )

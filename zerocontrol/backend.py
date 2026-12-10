@@ -65,6 +65,25 @@ CODE_ALIASES = {
 _CODE_NAMES: "dict[tuple[int, int], str] | None" = None
 
 
+#: Some pads label their face buttons by console letter instead of by
+#: position. Measured on an Xbox Wireless Controller on this device: the face
+#: buttons arrive as BTN_A, BTN_B, BTN_X and BTN_Y, which left the mapper
+#: without a rule for X and Y. The mapper keeps evdev's positional names, so
+#: every alias is folded onto one of those here.
+BUTTON_ALIASES = {
+    "BTN_A": "BTN_SOUTH",
+    "BTN_B": "BTN_EAST",
+    "BTN_X": "BTN_NORTH",
+    "BTN_Y": "BTN_WEST",
+    "BTN_GAMEPAD": "BTN_SOUTH",
+}
+
+
+def canonical_button(name: str) -> str:
+    """Fold a console-style button name (``BTN_X``) onto its position name."""
+    return BUTTON_ALIASES.get(name, name)
+
+
 def code_for(name: str) -> int:
     """Resolve a constant name such as ``BTN_SOUTH`` to its evdev code."""
     evdev = _evdev()
@@ -89,7 +108,10 @@ def _code_name(ev_type: int, code: int) -> str:
             elif name.startswith("ABS_"):
                 names[(evdev.ecodes.EV_ABS, value)] = name
         _CODE_NAMES = names
-    return _CODE_NAMES.get((ev_type, code), str(code))
+    name = _CODE_NAMES.get((ev_type, code), str(code))
+    if ev_type == evdev.ecodes.EV_KEY:
+        return canonical_button(name)
+    return name
 
 
 class DeviceReader:

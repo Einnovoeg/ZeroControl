@@ -37,6 +37,12 @@ and the page keys do nothing there, so no default below uses them.
 | D-pad left, stick left, d-pad up, stick up | `KEY_LEFT` | next item |
 | D-pad right, stick right, d-pad down, stick down | `KEY_RIGHT` | previous item |
 
+Two pad habits are handled too. A pad that labels its buttons by console
+letter (`BTN_A`, `BTN_B`, `BTN_X`, `BTN_Y`) is read as the matching face
+button. A d-pad that reports as a hat switch (`ABS_HAT0X`, `ABS_HAT0Y`), as
+the Xbox Wireless Controller does, steers like the stick. Both were checked on
+the device.
+
 Because the launcher has no vertical movement, stick up and down repeat
 `KEY_LEFT` and `KEY_RIGHT` instead of `KEY_UP` and `KEY_DOWN`. Holding a
 direction repeats it.
@@ -81,7 +87,7 @@ launcher.
 
 ## Please help
 
-This is an early release. It passes 37 unit tests, but it has not been through
+This is an early release. It passes 43 unit tests, but it has not been through
 wide hardware testing. Useful reports:
 
 - Your pad model, and whether it is on USB or Bluetooth.
@@ -97,7 +103,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.2-m5stack1_arm64.deb
+apt install ./zerocontrol_0.3-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
