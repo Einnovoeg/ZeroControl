@@ -6,12 +6,16 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-# Apps must not run as root. Change User and HOME if the Cardputer Zero logs in
-# as someone other than "pi".
-User=pi
-Environment=HOME=/home/pi
-# Read access to /dev/input/*, and write access to /dev/uinput through the
-# bundled udev rule, without root and without changing any account.
+# Apps must not run as root. The account name is chosen by the first-boot
+# wizard, so pin the launcher user by number instead of by name: APPLaunch
+# itself runs as UID 1000, and cz-desk-mode.service on the device uses the
+# same ids.
+User=1000
+Group=1000
+# systemd fills HOME from the passwd entry of this user, so the daemon reads
+# that account's ~/.config/zerocontrol/config.json without a hardcoded path.
+# SupplementaryGroups=input gives read access to /dev/input/* and, through the
+# bundled udev rule, write access to /dev/uinput. No account is changed.
 SupplementaryGroups=input
 ExecStart=/usr/share/APPLaunch/bin/zerocontrol
 Restart=on-failure

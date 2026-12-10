@@ -46,8 +46,8 @@ Open an issue with that, or send a pull request with the fix.
 
 ## Install
 
-The package is built for the Cardputer Zero (Debian Bookworm, arm64) and for
-the APPLaunch store:
+The package is built for the Cardputer Zero (Debian 13 "trixie", arm64,
+Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
@@ -68,7 +68,8 @@ zerocontrol --config /path/to/config.json
 ```
 
 Settings live in `~/.config/zerocontrol/config.json` (or `$XDG_CONFIG_HOME`).
-The service runs as user `pi`, so that is the config it reads.
+The service runs as UID 1000, which is the account the first-boot wizard
+creates and the account APPLaunch runs as, so that is the config it reads.
 
 ## Build from source
 
