@@ -1,0 +1,57 @@
+# Runs the two things a Mac cannot: build the .deb with dpkg-deb on an arm64
+# Linux runner, and run the tests against a real evdev module on Linux.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python and evdev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3 python3-evdev
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  deb:
+    name: Build .deb (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev fakeroot
+      # Pinned commit so a change upstream cannot alter the package silently.
+      - name: Fetch the APPLaunch packer
+        run: |
+          mkdir -p scripts
+          curl -fsSL \
+            "https://raw.githubusercontent.com/CardputerZero/AppBuilder/fe26c8870df71108e4c239cfa6fb0fae77bcca98/scripts/pack-deb.sh" \
+            -o scripts/pack-deb.sh
+          chmod +x scripts/pack-deb.sh
+          sha256sum scripts/pack-deb.sh
+      - name: Build package
+        run: scripts/pack-deb.sh app --output-dir "$GITHUB_WORKSPACE/dist"
+      - name: Show package metadata and contents
+        run: |
+          dpkg-deb -I dist/*.deb
+          dpkg-deb -c dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zerocontrol-deb
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14

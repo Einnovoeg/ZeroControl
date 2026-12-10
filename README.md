@@ -1,0 +1,109 @@
+# ZeroControl
+
+Drive the M5Stack Cardputer Zero launcher with a gamepad.
+
+ZeroControl reads a USB or Bluetooth pad and presses launcher keys for you.
+It runs as a small background service, so it keeps working after a reboot and
+picks up a controller you plug in later.
+
+![Key mapping](screenshots/mapping.png)
+
+## What it does
+
+- Face and shoulder buttons become confirm, back and page keys.
+- The left stick presses the four directions. Hold a direction and it repeats,
+  like a held arrow key.
+- Dead zones follow the range each pad reports, so pads with short or off-centre
+  sticks still register.
+- Saved settings: per-controller thresholds, per-device remaps, remap profiles
+  and macros, stored in one JSON file.
+- A controller plugged in after start is picked up without a restart.
+- A key still held when you unplug the pad is released, so the launcher does not
+  get a stuck key.
+
+## What does not work yet
+
+- A remap target outside the built-in key list is not guaranteed. The virtual
+  keyboard only advertises the keys in `KEY_NAMES` in `zerocontrol/backend.py`.
+- There is no on-device menu. Calibration, remaps and macros are set by editing
+  the config file.
+- Bluetooth pads are not verified. The code path is the same evdev path as USB,
+  but nobody has reported a Bluetooth test yet.
+- Settings written by a build older than 0.1 can map the stick wrongly, because
+  the thresholds are now a fraction of each axis half-range. Delete
+  `~/.config/zerocontrol/config.json` once after upgrading.
+
+## Please help
+
+This is an early release. It passes 31 unit tests, but it has not been through
+wide hardware testing. Useful reports:
+
+- Your pad model, and whether it is on USB or Bluetooth.
+- The output of `zerocontrol --list`.
+- What the launcher did when you pressed each button and moved the stick.
+
+Open an issue with that, or send a pull request with the fix.
+
+## Install
+
+The package is built for the Cardputer Zero (Debian Bookworm, arm64) and for
+the APPLaunch store:
+
+```sh
+# from the store, or from a .deb built by CI
+apt install ./zerocontrol_0.1-m5stack1_arm64.deb
+```
+
+The package installs a systemd service (`zerocontrol.service`), a udev rule that
+lets the `input` group write to `/dev/uinput`, and a `modules-load.d` file for
+`uinput`. It starts on install and on every boot.
+
+To run it by hand:
+
+```sh
+zerocontrol --verbose          # print every key transition
+zerocontrol --list             # list detected pads and exit
+zerocontrol --device /dev/input/event3
+zerocontrol --config /path/to/config.json
+```
+
+Settings live in `~/.config/zerocontrol/config.json` (or `$XDG_CONFIG_HOME`).
+The service runs as user `pi`, so that is the config it reads.
+
+## Build from source
+
+The package uses AppBuilder's `pack-deb.sh`. Put this repo next to an AppBuilder
+checkout and build the `app` directory:
+
+```sh
+AppBuilder/scripts/pack-deb.sh app --output-dir dist
+```
+
+CI does the same on an arm64 Linux runner: `.github/workflows/build.yml` runs
+the tests on Linux and uploads the `.deb` as an artifact.
+
+To run the tests locally:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+## Dependencies
+
+- Python 3.9 or newer.
+- `python3-evdev` (Debian package `python3-evdev`) at run time on the device.
+- For packaging: `dpkg-dev`, `fakeroot`, and AppBuilder's `pack-deb.sh`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+The build fetches `scripts/pack-deb.sh` from
+[CardputerZero/AppBuilder](https://github.com/CardputerZero/AppBuilder) at a
+pinned commit. That project is the work of the Cardputer Zero team, and its
+files keep their own licence.
+
+## Support
+
+If this saved you some typing on a tiny keyboard:
+[Buy me a coffee](https://buymeacoffee.com/einnovoeg).

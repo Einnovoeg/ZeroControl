@@ -1,0 +1,21 @@
+[Unit]
+Description=ZeroControl gamepad to launcher key mapper
+# At boot the uinput module and the gamepad can appear after this unit starts,
+# so keep retrying instead of tripping systemd's start rate limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Apps must not run as root. Change User and HOME if the Cardputer Zero logs in
+# as someone other than "pi".
+User=pi
+Environment=HOME=/home/pi
+# Read access to /dev/input/*, and write access to /dev/uinput through the
+# bundled udev rule, without root and without changing any account.
+SupplementaryGroups=input
+ExecStart=/usr/share/APPLaunch/bin/zerocontrol
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

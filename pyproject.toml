@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zerocontrol"
+version = "0.1.0"
+description = "Maps gamepad input to launcher key events on the Cardputer Zero"
+requires-python = ">=3.9"
+dependencies = [
+  "evdev>=1.6; sys_platform == 'linux'",
+]
+
+[project.scripts]
+zerocontrol = "zerocontrol.__main__:main"
+
+[tool.setuptools]
+packages = ["zerocontrol"]

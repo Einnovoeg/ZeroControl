@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # The service needs uinput loaded and its udev rule applied before it
+    # starts. If any of that is missing the unit retries on its own, so these
+    # failures must never fail the install.
+    modprobe uinput 2>/dev/null || true
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --name-match=uinput 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable zerocontrol.service 2>/dev/null || true
+    systemctl restart zerocontrol.service 2>/dev/null || true
+fi
+
+exit 0

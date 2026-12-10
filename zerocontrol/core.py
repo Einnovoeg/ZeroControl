@@ -1,5 +1,9 @@
-from typing import Dict, Optional
+"""Map controller input to Cardputer Zero launcher key transitions."""
+from __future__ import annotations
+
+import time
 from collections import namedtuple
+from typing import Dict, Optional
 
 KeyTransition = namedtuple("KeyTransition", ["key", "pressed"])
 
@@ -8,8 +12,9 @@ KeyTransition = namedtuple("KeyTransition", ["key", "pressed"])
 # with an optional delay between events
 Macro = namedtuple("Macro", ["name", "sequence", "delay"])
 
-# Controller button constants
+# Controller button and axis constants
 ABS_X = "ABS_X"
+ABS_Y = "ABS_Y"
 BTN_DPAD_UP = "BTN_DPAD_UP"
 BTN_DPAD_DOWN = "BTN_DPAD_DOWN"
 BTN_EAST = "BTN_EAST"
@@ -34,58 +39,29 @@ KEY_PAGE_DOWN = "KEY_PAGE_DOWN"
 KEY_MENU = "KEY_MENU"
 KEY_HOME = "KEY_HOME"
 
-# Per-device button remapping mappings
-# Key: button constant, Value: keyboard key constant (overrides defaults)
-button_remaps: Dict[str, str] = {}
+#: Launcher keys that repeat while the stick or d-pad keeps them held.
+REPEATING_KEYS = frozenset({KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT})
 
-# Profile storage
-remap_profiles: Dict[str, Dict[str, str]] = {}  # profile_name -> {button: key}
-
-# Default remappings (used when no per-device remap is set)
-default_remaps: Dict[str, str] = {
-    BTN_DPAD_UP: "KEY_UP",
-    BTN_DPAD_DOWN: "KEY_DOWN",
-    BTN_SOUTH: "KEY_ENTER",
-    BTN_EAST: "KEY_ESC",
-    BTN_WEST: "KEY_BACK",
-    BTN_TL: "KEY_PAGE_UP",
-    BTN_TR: "KEY_PAGE_DOWN",
-    BTN_SELECT: "KEY_MENU",
-    BTN_START: "KEY_HOME",
+#: Stick direction → launcher key. evdev reports "up" as negative ABS_Y.
+AXIS_DIRECTION_KEYS = {
+    (ABS_X, 1): KEY_RIGHT,
+    (ABS_X, -1): KEY_LEFT,
+    (ABS_Y, 1): KEY_DOWN,
+    (ABS_Y, -1): KEY_UP,
 }
-ABS_X = "ABS_X"
-BTN_DPAD_UP = "BTN_DPAD_UP"
-BTN_DPAD_DOWN = "BTN_DPAD_DOWN"
-BTN_EAST = "BTN_EAST"
-BTN_WEST = "BTN_WEST"
-BTN_SOUTH = "BTN_SOUTH"
-BTN_TL = "BTN_TL"
-BTN_TR = "BTN_TR"
-EV_KEY = "EV_KEY"
-BTN_SELECT = "BTN_SELECT"
-BTN_START = "BTN_START"
-
-# Keyboard key constants
-KEY_ENTER = "KEY_ENTER"
-KEY_ESC = "KEY_ESC"
-KEY_RIGHT = "KEY_RIGHT"
-KEY_UP = "KEY_UP"
-KEY_DOWN = "KEY_DOWN"
-KEY_LEFT = "KEY_LEFT"
-KEY_BACK = "KEY_BACK"
-KEY_PAGE_UP = "KEY_PAGE_UP"
-KEY_PAGE_DOWN = "KEY_PAGE_DOWN"
-KEY_MENU = "KEY_MENU"
-KEY_HOME = "KEY_HOME"
-
 
 class ControllerInputMapper:
     """Maps controller input events to keyboard key transitions for the CardPuter Zero launcher."""
 
-    # Default dead zone and hysteresis thresholds for axis events
-    DEFAULT_DEAD_ZONE = 10_000
-    DEFAULT_PRESS_THRESHOLD = 18_000
-    DEFAULT_RELEASE_THRESHOLD = 10_000
+    # Thresholds as a fraction of the stick's half-range, so they mean the
+    # same thing on a pad reporting -32768..32767 and one reporting 0..255.
+    DEFAULT_DEAD_ZONE = 0.30
+    DEFAULT_PRESS_THRESHOLD = 0.55
+    DEFAULT_RELEASE_THRESHOLD = 0.30
+
+    # Hold-to-repeat: wait this long, then repeat this often.
+    DEFAULT_REPEAT_DELAY = 0.40
+    DEFAULT_REPEAT_INTERVAL = 0.12
 
     def __init__(self):
         # Per-device tracking of held keyboard keys
@@ -93,46 +69,52 @@ class ControllerInputMapper:
         # Per-device tracking of axis-derived keys (e.g., KEY_RIGHT from stick, KEY_DOWN from Y axis)
         self.held_axis_keys: dict[str, set[str]] = {}
         # Per-controller calibration: device_id -> {dead_zone, press_threshold, release_threshold}
-        self.controller_thresholds: dict[str, dict[str, int]] = {}
+        self.controller_thresholds: dict[str, dict[str, float]] = {}
         # Per-device button remappings: device_id -> {button: key}
         self.button_remaps: dict[str, dict[str, str]] = {}
         # Remap profiles: profile_name -> {button: key}
         self.remap_profiles: dict[str, dict[str, str]] = {}
         # Macro definitions: macro_name -> Macro
         self.macros: dict[str, Macro] = {}
+        # Repeat schedule: device_id -> {key: monotonic time the next press is due}
+        self._repeat_due: dict[str, dict[str, float]] = {}
+        self.repeat_delay = self.DEFAULT_REPEAT_DELAY
+        self.repeat_interval = self.DEFAULT_REPEAT_INTERVAL
 
     # ------------------------------------------------------------------
     # Key event handling
     # ------------------------------------------------------------------
 
-    def handle_key_event(self, device: str, key: str, value: int) -> list[KeyTransition]:
+    def handle_key_event(
+        self, device: str, key: str, value: int, *, now: float | None = None
+    ) -> list[KeyTransition]:
         """Handle a discrete controller button press/release event.
 
         Args:
             device: The controller device identifier (e.g. "pad-1").
             key: The button constant (e.g. BTN_DPAD_UP, BTN_SOUTH, BTN_EAST).
             value: 1 for pressed, 0 for released.
+            now: Clock reading used for repeat scheduling (defaults to
+                ``time.monotonic()``).
 
         Returns:
             A list of KeyTransition objects (usually one entry).
         """
-        if device not in self.held_keys:
-            self.held_keys[device] = set()
-
-        transitions: list[KeyTransition] = []
+        held = self.held_keys.setdefault(device, set())
+        mapped = self._map_controller_button(key, device)
+        if mapped is None or value not in (0, 1):
+            return []
+        now = time.monotonic() if now is None else now
 
         if value == 1:
-            mapped = self._map_controller_button(key, device)
-            if mapped is not None:
-                self.held_keys[device].add(mapped)
-                transitions.append(KeyTransition(mapped, True))
-        elif value == 0:
-            mapped = self._map_controller_button(key, device)
-            if mapped is not None:
-                self.held_keys[device].discard(mapped)
-                transitions.append(KeyTransition(mapped, False))
+            held.add(mapped)
+            if mapped in REPEATING_KEYS:
+                self._repeat_due.setdefault(device, {})[mapped] = now + self.repeat_delay
+            return [KeyTransition(mapped, True)]
 
-        return transitions
+        held.discard(mapped)
+        self._repeat_due.get(device, {}).pop(mapped, None)
+        return [KeyTransition(mapped, False)]
 
     def handle_keyboard_event(self, key: str, value: int) -> list[KeyTransition]:
         """Handle a direct keyboard event.
@@ -158,7 +140,7 @@ class ControllerInputMapper:
     # Get per-controller thresholds (with fallback to defaults)
     # ------------------------------------------------------------------
 
-    def _get_thresholds(self, device: str) -> dict[str, int]:
+    def _get_thresholds(self, device: str) -> dict[str, float]:
         """Return the calibration thresholds for *device*, falling back to defaults."""
         if device in self.controller_thresholds:
             return self.controller_thresholds[device]
@@ -181,98 +163,115 @@ class ControllerInputMapper:
         value: int,
         min_val: int,
         max_val: int,
+        *,
+        now: float | None = None,
     ) -> list[KeyTransition]:
-        """Handle a controller axis event with dead zone and hysteresis for 2D navigation.
+        """Handle a controller axis event for 2D navigation.
 
-        Supports both ABS_X (horizontal) and ABS_Y (vertical) axes.
+        The raw *value* is first placed inside the axis range reported by the
+        device: the neutral point is the middle of ``min_val..max_val`` and a
+        full deflection is ±1.0. Thresholds are fractions of that deflection,
+        so a pad with narrow or non-zero-centred axes behaves like any other.
 
-        Dead zone: values where |value| < dead_zone are ignored.
-        Press threshold: |value| > press_threshold triggers key press.
-        Release threshold: moving toward neutral beyond release_threshold releases the key.
-        Hysteresis prevents chatter when the stick is near the threshold.
+        Each direction is handled independently:
 
-        ABS_X mapping:
-          positive beyond press threshold → KEY_RIGHT
-          held KEY_RIGHT is released only when value falls below release_threshold while holding
+          ABS_X positive → KEY_RIGHT, ABS_X negative → KEY_LEFT
+          ABS_Y positive → KEY_DOWN,  ABS_Y negative → KEY_UP
 
-        ABS_Y mapping:
-          positive beyond press threshold → KEY_DOWN
-          negative beyond release threshold (value < -release_threshold) → release KEY_DOWN
-
-        The keyboard-held state is respected: if the corresponding key is already
-        held via keyboard, axis events will not additionally press it.
+        A direction presses once the deflection reaches ``press_threshold``
+        and releases below ``release_threshold``; the gap is the hysteresis
+        that stops a stick resting near the threshold from chattering. Held
+        directions are re-pressed by :meth:`repeats` (hold-to-repeat), which
+        works even when the stick sits perfectly still and no further events
+        arrive. Keyboard-held keys are left alone.
 
         Args:
             device: The controller device identifier.
             axis: The axis constant (ABS_X or ABS_Y).
             value: The raw axis value (min_val..max_val).
-            min_val: Minimum possible axis value.
-            max_val: Maximum possible axis value.
+            min_val: Minimum possible axis value, as reported by the device.
+            max_val: Maximum possible axis value, as reported by the device.
+            now: Clock reading used for repeat scheduling.
 
         Returns:
-            A list of KeyTransition objects (zero or one entry).
+            A list of KeyTransition objects (at most two: a release and a press).
         """
-        if device not in self.held_keys:
-            self.held_keys[device] = set()
-        if device not in self.held_axis_keys:
-            self.held_axis_keys[device] = set()
+        if axis not in (ABS_X, ABS_Y):
+            return []
+        self.held_keys.setdefault(device, set())
+        held_axis = self.held_axis_keys.setdefault(device, set())
+        repeats = self._repeat_due.setdefault(device, {})
+
+        deflection = self._deflection(value, min_val, max_val)
+        if deflection is None:
+            return []
+
+        thrs = self._get_thresholds(device)
+        keyboard_held = self.held_keys.get("keyboard", set())
+        now = time.monotonic() if now is None else now
 
         transitions: list[KeyTransition] = []
-
-        # Only handle left-stick axes
-        if axis not in (ABS_X, "ABS_Y"):
-            return transitions
-
-        # Retrieve per-controller thresholds (with defaults fallback)
-        thrs = self._get_thresholds(device)
-        dead_zone = thrs["dead_zone"]
-        press_threshold = thrs["press_threshold"]
-        release_threshold = thrs["release_threshold"]
-
-        # Determine axis-specific key and threshold logic
-        if axis == ABS_X:
-            key = KEY_RIGHT
-            # ABS_X: press on positive threshold, release when below release threshold while holding
-            press_above = value > press_threshold
-            release_below = value < release_threshold
-            in_dead_zone = abs(value) < dead_zone
-        else:  # ABS_Y
-            key = KEY_DOWN
-            # ABS_Y: press on positive threshold, release on negative threshold
-            press_above = value > press_threshold
-            release_below = value < -release_threshold
-            in_dead_zone = abs(value) < dead_zone
-
-        # If keyboard already holds this key, axis events are no-ops
-        if key in self.held_keys.get("keyboard", set()):
-            return transitions
-
-        currently_held = key in self.held_axis_keys[device]
-
-        if axis == ABS_X:
-            # ABS_X logic: press if above threshold and not held;
-            # release if below release threshold while held
-            if not currently_held and press_above:
-                self.held_axis_keys[device].add(key)
+        for sign in (1, -1):
+            key = AXIS_DIRECTION_KEYS[(axis, sign)]
+            if key in keyboard_held:
+                continue
+            amount = deflection * sign
+            if key in held_axis:
+                if amount < thrs["release_threshold"]:
+                    held_axis.discard(key)
+                    repeats.pop(key, None)
+                    transitions.append(KeyTransition(key, False))
+            elif amount >= thrs["press_threshold"]:
+                held_axis.add(key)
+                repeats[key] = now + self.repeat_delay
                 transitions.append(KeyTransition(key, True))
-            elif currently_held and release_below:
-                self.held_axis_keys[device].discard(key)
-                transitions.append(KeyTransition(key, False))
-            # If in dead zone while holding: maintain hold (hysteresis), no transition
-            # If not pressing and not releasing: no transition
-        else:  # ABS_Y
-            if not currently_held and press_above:
-                self.held_axis_keys[device].add(key)
-                transitions.append(KeyTransition(key, True))
-            elif currently_held and release_below:
-                self.held_axis_keys[device].discard(key)
-                transitions.append(KeyTransition(key, False))
-            # If currently holding and within dead zone: maintain hold (no transition)
-
         return transitions
+
+    @staticmethod
+    def _deflection(value: int, min_val: int, max_val: int) -> Optional[float]:
+        """Position of *value* within ``min_val..max_val`` as -1.0 .. 1.0.
+
+        Returns None for a range without width, where no neutral point exists.
+        """
+        centre = (min_val + max_val) / 2
+        half = (max_val - min_val) / 2
+        if half <= 0:
+            return None
+        return max(-1.0, min(1.0, (value - centre) / half))
+
+    # ------------------------------------------------------------------
+    # Hold-to-repeat
+    # ------------------------------------------------------------------
+
+    def repeats(self, now: float | None = None) -> list[KeyTransition]:
+        """Presses for navigation keys held long enough to repeat.
+
+        Autorepeat is sent as repeated presses with a single release when the
+        control is let go, the same way a keyboard reports a held arrow key.
+        Call it from the event loop: with a still stick no further input
+        events arrive, so the loop's clock is what drives the repeat.
+        """
+        now = time.monotonic() if now is None else now
+        transitions: list[KeyTransition] = []
+        for due in self._repeat_due.values():
+            for key, at in list(due.items()):
+                if at > now:
+                    continue
+                due[key] = now + self.repeat_interval
+                transitions.append(KeyTransition(key, True))
+        return transitions
+
+    def next_repeat_in(self, now: float | None = None) -> Optional[float]:
+        """Seconds until the next repeat is due, or None when nothing repeats."""
+        now = time.monotonic() if now is None else now
+        due = [at for schedule in self._repeat_due.values() for at in schedule.values()]
+        if not due:
+            return None
+        return max(0.0, min(due) - now)
 
     # ------------------------------------------------------------------
     # Calibration
+    # ------------------------------------------------------------------
 
     def calibrate_dead_zone(
         self,
@@ -281,26 +280,30 @@ class ControllerInputMapper:
         values: list[int],
         *,
         target_neutral: int = 0,
-    ) -> dict[str, int]:
+        min_val: int = -32_768,
+        max_val: int = 32_767,
+    ) -> dict[str, float]:
         """Calibrate dead zone and thresholds for a given axis on a device.
 
         Scans the supplied *values* (raw axis readings) and picks thresholds
-        so that values near *target_neutral* are in the dead zone, and values
-        clearly positive/negative cross the press/release boundaries.
+        relative to the axis range, so values near *target_neutral* land in
+        the dead zone and a full deflection always counts as pressed.
 
-        A simple heuristic is used:
-        * dead_zone  = half the half-span of values near neutral
-        * press_threshold  = dead_zone + margin (margin = span / 4)
-        * release_threshold  = dead_zone - margin (clamped to >= 1)
+        The heuristic is:
+        * dead_zone = largest resting deflection seen, plus a small margin
+        * press_threshold = dead_zone plus a third of the remaining travel
+        * release_threshold = dead_zone
 
         The returned dict is stored as the per-controller calibration.
 
         Args:
             device: The controller device identifier.
-            axis: The axis being calibrated ("ABS_X" or "ABS_Y").
+            axis: The axis being calibrated (ABS_X or ABS_Y).
             values: List of raw axis readings taken while the stick was
                     gently centred, then moved to extremes.
             target_neutral: The raw value expected for stick-centre (default 0).
+            min_val: Minimum axis value, as reported by the device.
+            max_val: Maximum axis value, as reported by the device.
 
         Returns:
             The calibration dict {dead_zone, press_threshold, release_threshold}
@@ -310,30 +313,41 @@ class ControllerInputMapper:
             # No data — keep defaults
             return self._get_thresholds(device)
 
-        span = max(values) - min(values)
-        neutral_readings = [v for v in values if abs(v - target_neutral) < max(span // 10, 1)]
-        if not neutral_readings:
+        deflections = [
+            d
+            for d in (self._deflection(v, min_val, max_val) for v in values)
+            if d is not None
+        ]
+        if not deflections:
+            return self._get_thresholds(device)
+
+        neutral = self._deflection(target_neutral, min_val, max_val) or 0.0
+        span = max(deflections) - min(deflections)
+        resting = [
+            abs(d - neutral)
+            for d in deflections
+            if abs(d - neutral) <= max(span / 10, 0.02)
+        ]
+        if not resting:
             # Could not find neutral readings — keep defaults
             return self._get_thresholds(device)
 
-        neutral_span = max(neutral_readings) - min(neutral_readings)
-        dead_zone = max(1, neutral_span // 2)
-        margin = max(1, (span // 4) if span > 0 else 1)
-        press_threshold = dead_zone + margin
-        release_threshold = max(1, dead_zone - margin)
+        dead_zone = min(0.9, max(0.05, max(resting) + 0.05))
+        press_threshold = min(0.95, dead_zone + (1.0 - dead_zone) / 3)
 
         cal = {
             "dead_zone": dead_zone,
             "press_threshold": press_threshold,
-            "release_threshold": release_threshold,
+            "release_threshold": dead_zone,
         }
         self.controller_thresholds[device] = cal
         return cal
 
     # ------------------------------------------------------------------
     # Save / load calibration (JSON-friendly)
+    # ------------------------------------------------------------------
 
-    def save_thresholds(self) -> dict[str, dict[str, int]]:
+    def save_thresholds(self) -> dict[str, dict[str, float]]:
         """Return the entire per-controller calibration map.
 
         Callers can persist this (e.g. to JSON) and later restore it with
@@ -341,7 +355,7 @@ class ControllerInputMapper:
         """
         return dict(self.controller_thresholds)
 
-    def load_thresholds(self, stored: dict[str, dict[str, int]]) -> None:
+    def load_thresholds(self, stored: dict[str, dict[str, float]]) -> None:
         """Replace the in-memory calibration map with *stored*.
 
         *stored* should be the output of a prior `save_thresholds()` call
@@ -350,161 +364,8 @@ class ControllerInputMapper:
         self.controller_thresholds = dict(stored)
 
     # ------------------------------------------------------------------
-    # Button event handling
-    # ------------------------------------------------------------------
-
-    def handle_key_event(self, device: str, key: str, value: int) -> list[KeyTransition]:
-        """Handle a discrete controller button press/release event.
-
-        Args:
-            device: The controller device identifier (e.g. "pad-1").
-            key: The button constant (e.g. BTN_DPAD_UP, BTN_SOUTH, BTN_EAST).
-            value: 1 for pressed, 0 for released.
-
-        Returns:
-            A list of KeyTransition objects (usually one entry).
-        """
-        if device not in self.held_keys:
-            self.held_keys[device] = set()
-
-        transitions: list[KeyTransition] = []
-
-        if value == 1:
-            mapped = self._map_controller_button(key, device)
-            if mapped is not None:
-                self.held_keys[device].add(mapped)
-                transitions.append(KeyTransition(mapped, True))
-        elif value == 0:
-            mapped = self._map_controller_button(key, device)
-            if mapped is not None:
-                self.held_keys[device].discard(mapped)
-                transitions.append(KeyTransition(mapped, False))
-
-        return transitions
-
-    def handle_keyboard_event(self, key: str, value: int) -> list[KeyTransition]:
-        """Handle a direct keyboard event.
-
-        Args:
-            key: The keyboard key constant (e.g. KEY_ENTER, KEY_ESC, KEY_RIGHT, KEY_DOWN).
-            value: 1 for pressed, 0 for released.
-
-        Returns:
-            A list of KeyTransition objects (usually one entry).
-        """
-        transitions: list[KeyTransition] = []
-
-        if value == 1:
-            self.held_keys.setdefault("keyboard", set()).add(key)
-            transitions.append(KeyTransition(key, True))
-        # value == 0 is intentionally absorbed here; release_device()
-        # manages the key state so controller/keyboard interactions work correctly.
-
-        return transitions
-
-    # ------------------------------------------------------------------
-    # Axis event handling (left stick X and Y axes)
-    # ------------------------------------------------------------------
-
-    def handle_axis_event(
-        self,
-        device: str,
-        axis: str,
-        value: int,
-        min_val: int,
-        max_val: int,
-    ) -> list[KeyTransition]:
-        """Handle a controller axis event with dead zone and hysteresis for 2D navigation.
-
-        Supports both ABS_X (horizontal) and ABS_Y (vertical) axes.
-
-        Dead zone: values where |value| < dead_zone are ignored.
-        Press threshold: |value| > press_threshold triggers key press.
-        Release threshold: moving toward neutral beyond release_threshold releases the key.
-        Hysteresis prevents chatter when the stick is near the threshold.
-
-        ABS_X mapping:
-          positive beyond press threshold → KEY_RIGHT
-          held KEY_RIGHT is released only when value falls below release_threshold while holding
-
-        ABS_Y mapping:
-          positive beyond press threshold → KEY_DOWN
-          negative beyond release threshold (value < -release_threshold) → release KEY_DOWN
-
-        The keyboard-held state is respected: if the corresponding key is already
-        held via keyboard, axis events will not additionally press it.
-
-        Args:
-            device: The controller device identifier.
-            axis: The axis constant (ABS_X or ABS_Y).
-            value: The raw axis value (min_val..max_val).
-            min_val: Minimum possible axis value.
-            max_val: Maximum possible axis value.
-
-        Returns:
-            A list of KeyTransition objects (zero or one entry).
-        """
-        if device not in self.held_keys:
-            self.held_keys[device] = set()
-        if device not in self.held_axis_keys:
-            self.held_axis_keys[device] = set()
-
-        transitions: list[KeyTransition] = []
-
-        # Only handle left-stick axes
-        if axis not in (ABS_X, "ABS_Y"):
-            return transitions
-
-        # Retrieve per-controller thresholds (with defaults fallback)
-        thrs = self._get_thresholds(device)
-        dead_zone = thrs["dead_zone"]
-        press_threshold = thrs["press_threshold"]
-        release_threshold = thrs["release_threshold"]
-
-        # Determine axis-specific key and threshold logic
-        if axis == ABS_X:
-            key = KEY_RIGHT
-            # ABS_X: press on positive threshold, release when below release threshold while holding
-            press_above = value > press_threshold
-            release_below = value < release_threshold
-            in_dead_zone = abs(value) < dead_zone
-        else:  # ABS_Y
-            key = KEY_DOWN
-            # ABS_Y: press on positive threshold, release on negative threshold
-            press_above = value > press_threshold
-            release_below = value < -release_threshold
-            in_dead_zone = abs(value) < dead_zone
-
-        # If keyboard already holds this key, axis events are no-ops
-        if key in self.held_keys.get("keyboard", set()):
-            return transitions
-
-        currently_held = key in self.held_axis_keys[device]
-
-        if axis == ABS_X:
-            # ABS_X logic: press if above threshold and not held;
-            # release if below release threshold while held
-            if not currently_held and press_above:
-                self.held_axis_keys[device].add(key)
-                transitions.append(KeyTransition(key, True))
-            elif currently_held and release_below:
-                self.held_axis_keys[device].discard(key)
-                transitions.append(KeyTransition(key, False))
-            # If in dead zone while holding: maintain hold (hysteresis), no transition
-            # If not pressing and not releasing: no transition
-        else:  # ABS_Y
-            if not currently_held and press_above:
-                self.held_axis_keys[device].add(key)
-                transitions.append(KeyTransition(key, True))
-            elif currently_held and release_below:
-                self.held_axis_keys[device].discard(key)
-                transitions.append(KeyTransition(key, False))
-            # If currently holding and within dead zone: maintain hold (no transition)
-
-        return transitions
-
-    # ------------------------------------------------------------------
     # Release device
+    # ------------------------------------------------------------------
 
     def release_device(self, device: str) -> list[KeyTransition]:
         """Release all keys currently held for a given controller device.
@@ -516,6 +377,7 @@ class ControllerInputMapper:
             A list of KeyTransition objects, one per released key.
         """
         transitions: list[KeyTransition] = []
+        self._repeat_due.pop(device, None)
 
         # Release held keys for this specific device
         if device in self.held_keys:
@@ -539,20 +401,21 @@ class ControllerInputMapper:
 
     # ------------------------------------------------------------------
     # Internal mapping helpers
+    # ------------------------------------------------------------------
 
     def _map_controller_button(self, button: str, device: str = "") -> Optional[str]:
         """Map a controller button constant to its keyboard equivalent.
 
-        The CardPutter Zero launcher maps:
-          BTN_DPAD_UP  → KEY_UP
-          BTN_DPAD_DOWN → KEY_DOWN (new)
-          BTN_SOUTH    → KEY_ENTER (confirm)
-          BTN_EAST     → KEY_ESC (back)
-          BTN_WEST     → KEY_BACK
-          BTN_TL       → KEY_PAGE_UP
-          BTN_TR       → KEY_PAGE_DOWN
-          BTN_SELECT   → KEY_MENU
-          BTN_START    → KEY_HOME
+        The CardPuter Zero launcher maps:
+          BTN_DPAD_UP   → KEY_UP
+          BTN_DPAD_DOWN → KEY_DOWN
+          BTN_SOUTH     → KEY_ENTER (confirm)
+          BTN_EAST      → KEY_ESC (back)
+          BTN_WEST      → KEY_BACK
+          BTN_TL        → KEY_PAGE_UP
+          BTN_TR        → KEY_PAGE_DOWN
+          BTN_SELECT    → KEY_MENU
+          BTN_START     → KEY_HOME
 
         Per-device remappings set via `map_button()` take priority over these defaults.
 
@@ -682,11 +545,14 @@ class ControllerInputMapper:
             del self.remap_profiles[profile_name]
             # Also clear from memory if currently loaded
             # (caller can re-assign self.button_remaps as needed)
-            pass    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
     # Macro definition/playback
     # ------------------------------------------------------------------
 
-    def define_macro(self, name: str, button_sequence: list[str], delay: float = 0.0, device: str = "") -> None:
+    def define_macro(
+        self, name: str, button_sequence: list[str], delay: float = 0.0, device: str = ""
+    ) -> None:
         """Define a macro from a sequence of controller button constants.
 
         Args:
@@ -707,7 +573,6 @@ class ControllerInputMapper:
             if mapped is not None:
                 mapped_sequence.append(KeyTransition(mapped, True))
         self.macros[name] = Macro(name=name, sequence=mapped_sequence, delay=delay)
-
 
     def trigger_macro(self, device: str, name: str) -> list[KeyTransition]:
         """Play back a defined macro for a given device.
@@ -751,8 +616,10 @@ class ControllerInputMapper:
         result = {}
         for name, macro in self.macros.items():
             result[name] = {
-                "sequence": [{"key": t.key, "pressed": t.pressed} for t in macro.sequence],
-                "delay": macro.delay
+                "sequence": [
+                    {"key": t.key, "pressed": t.pressed} for t in macro.sequence
+                ],
+                "delay": macro.delay,
             }
         return result
 
@@ -766,10 +633,13 @@ class ControllerInputMapper:
         for name, data in stored.items():
             sequence = []
             for item in data.get("sequence", []):
-                sequence.append(KeyTransition(key=item["key"], pressed=item["pressed"]))
-            self.macros[name] = Macro(name=name, sequence=sequence, delay=data.get("delay", 0.0))
+                sequence.append(
+                    KeyTransition(key=item["key"], pressed=item["pressed"])
+                )
+            self.macros[name] = Macro(
+                name=name, sequence=sequence, delay=data.get("delay", 0.0)
+            )
 
     def clear_macros(self) -> None:
-        """Clear all defined macros.
-        """
+        """Clear all defined macros."""
         self.macros = {}
