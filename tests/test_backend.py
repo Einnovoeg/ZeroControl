@@ -76,5 +76,33 @@ class DiscoverGamepadsTests(unittest.TestCase):
             backend.discover_gamepads(["/dev/input/event9"])
 
 
+try:
+    import evdev  # noqa: F401  # present on Linux and in CI, absent on a Mac
+
+    HAVE_EVDEV = True
+except ImportError:
+    HAVE_EVDEV = False
+
+
+@unittest.skipUnless(HAVE_EVDEV, "python-evdev is not installed")
+class RealEvdevCodeTests(unittest.TestCase):
+    """Names must resolve against the real evdev module, not against the stub.
+
+    StubEvdev invents every name the code asks for, which hid a real failure:
+    evdev spells the page keys KEY_PAGEUP and KEY_PAGEDOWN, so building the
+    virtual keyboard raised and the daemon never started on the device.
+    """
+
+    def test_every_emitted_key_resolves(self):
+        for name in backend.KEY_NAMES:
+            with self.subTest(name=name):
+                self.assertIsInstance(backend.code_for(name), int)
+
+    def test_every_gamepad_button_resolves(self):
+        for name in backend.GAMEPAD_BUTTONS:
+            with self.subTest(name=name):
+                self.assertIsInstance(backend.code_for(name), int)
+
+
 if __name__ == "__main__":
     unittest.main()

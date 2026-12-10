@@ -52,6 +52,16 @@ KEY_NAMES = (
     "KEY_HOME",
 )
 
+# python-evdev spells these two Linux names without the second underscore.
+# The app keeps its own spelling, so saved configs stay valid; this table is the
+# only place that knows the difference. Found on a real device: without it,
+# KeyboardOutput() raised BackendUnavailable on KEY_PAGE_UP and the daemon never
+# started.
+CODE_ALIASES = {
+    "KEY_PAGE_UP": "KEY_PAGEUP",
+    "KEY_PAGE_DOWN": "KEY_PAGEDOWN",
+}
+
 _CODE_NAMES: "dict[tuple[int, int], str] | None" = None
 
 
@@ -59,7 +69,7 @@ def code_for(name: str) -> int:
     """Resolve a constant name such as ``BTN_SOUTH`` to its evdev code."""
     evdev = _evdev()
     try:
-        return getattr(evdev.ecodes, name)
+        return getattr(evdev.ecodes, CODE_ALIASES.get(name, name))
     except AttributeError as exc:
         raise BackendUnavailable(f"unknown evdev code: {name}") from exc
 
