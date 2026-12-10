@@ -10,9 +10,9 @@ APP_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PKG_DIR="$APP_SRC/app/packaging"
 
 install -d -m 0755 \
-    "$STAGE/lib/systemd/system" \
+    "$STAGE/usr/lib/systemd/system" \
     "$STAGE/usr/lib/udev/rules.d" \
-    "$STAGE/usr/lib/modules-load.d"
+    "$STAGE/usr/lib/$PKG_NAME"
 
 # The Python package, copied once, without bytecode.
 cp -R "$APP_SRC/zerocontrol" "$STAGE$APP_INSTALL_DIR/zerocontrol"
@@ -33,8 +33,11 @@ exec env PYTHONPATH="$APP_INSTALL_DIR" python3 -m zerocontrol "\$@"
 EOF
 chmod 0755 "$STAGE$INSTALL_PREFIX/bin/$PKG_NAME"
 
-# /lib/systemd/system is where the APPLaunch packaging guide and pack_deb.py
-# put units. udev and modules-load.d use their /usr/lib locations.
-install -m 0644 "$PKG_DIR/zerocontrol.service" "$STAGE/lib/systemd/system/$PKG_NAME.service"
+# usr/lib/systemd/system is the current unit path and the one the store's
+# install-path policy prefers.
+install -m 0644 "$PKG_DIR/zerocontrol.service" "$STAGE/usr/lib/systemd/system/$PKG_NAME.service"
 install -m 0644 "$PKG_DIR/zerocontrol.rules" "$STAGE/usr/lib/udev/rules.d/60-$PKG_NAME-uinput.rules"
-install -m 0644 "$PKG_DIR/uinput.conf" "$STAGE/usr/lib/modules-load.d/$PKG_NAME.conf"
+# The modules-load file stays under the package directory. postinst copies it
+# to /etc/modules-load.d, because the store does not allow a package to install
+# files straight into that shared directory.
+install -m 0644 "$PKG_DIR/zerocontrol.modules.conf" "$STAGE/usr/lib/$PKG_NAME/$PKG_NAME.modules.conf"

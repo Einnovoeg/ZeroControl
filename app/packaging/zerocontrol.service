@@ -1,25 +1,29 @@
 [Unit]
 Description=ZeroControl gamepad to launcher key mapper
-# At boot the uinput module and the gamepad can appear after this unit starts,
+# At boot the keypad and the uinput module can appear after this unit starts,
 # so keep retrying instead of tripping systemd's start rate limit.
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 # Apps must not run as root. The account name is chosen by the first-boot
-# wizard, so pin the launcher user by number instead of by name: APPLaunch
-# itself runs as UID 1000, and cz-desk-mode.service on the device uses the
-# same ids.
-User=1000
-Group=1000
-# systemd fills HOME from the passwd entry of this user, so the daemon reads
-# that account's ~/.config/zerocontrol/config.json without a hardcoded path.
-# SupplementaryGroups=input gives read access to /dev/input/* and, through the
-# bundled udev rule, write access to /dev/uinput. No account is changed.
-SupplementaryGroups=input
+# wizard, so postinst replaces these placeholders with the first normal user
+# (UID 1000 on the shipped image). cardputer-remote, a published store app,
+# resolves its service user the same way.
+User=_TARGET_USER_
+SupplementaryGroups=input video
+Environment=XDG_RUNTIME_DIR=/run/user/_TARGET_UID_
+# Needed to re-point /dev/input/by-path/platform-3f804000.i2c-event at the
+# virtual keyboard, which is the only way APPLaunch sees other keys. The path
+# is the only file ZeroControl writes outside its own home.
+AmbientCapabilities=CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
 ExecStart=/usr/share/APPLaunch/bin/zerocontrol
+# Put the keyboard link back and restart APPLaunch when the service stops, so
+# the built-in keypad keeps working after a crash or a removal.
+ExecStopPost=/usr/share/APPLaunch/bin/zerocontrol --restore
 Restart=on-failure
-RestartSec=2
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target

@@ -1,13 +1,30 @@
 #!/bin/sh
+# Post-install: bind the unit to a real user, load uinput, start the service.
 set -e
 
+SERVICE=/usr/lib/systemd/system/zerocontrol.service
+
 if [ "$1" = "configure" ]; then
-    # The service needs uinput loaded and its udev rule applied before it
-    # starts. If any of that is missing the unit retries on its own, so these
-    # failures must never fail the install.
+    # The account name is chosen by the first-boot wizard, so the unit carries
+    # placeholders and they are replaced here with the first normal user. The
+    # published store app cardputer-remote does the same.
+    AUTO_USER="$(getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 {print $1; exit}')"
+    [ -n "$AUTO_USER" ] || AUTO_USER=pi
+    AUTO_UID="$(id -u "$AUTO_USER" 2>/dev/null || echo 1000)"
+    if [ -f "$SERVICE" ]; then
+        sed -i "s/_TARGET_USER_/$AUTO_USER/g; s/_TARGET_UID_/$AUTO_UID/g" "$SERVICE"
+    fi
+
+    # uinput is a loadable module on this image. The package keeps both files
+    # under /usr/lib/zerocontrol because the store only allows package-named
+    # paths there; the shared directories are written here, by root.
+    install -d -m 0755 /etc/modules-load.d
+    install -m 0644 /usr/lib/zerocontrol/zerocontrol.modules.conf \
+        /etc/modules-load.d/zerocontrol.conf
     modprobe uinput 2>/dev/null || true
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger --name-match=uinput 2>/dev/null || true
+
     systemctl daemon-reload 2>/dev/null || true
     systemctl enable zerocontrol.service 2>/dev/null || true
     systemctl restart zerocontrol.service 2>/dev/null || true

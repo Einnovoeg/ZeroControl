@@ -1,10 +1,12 @@
 #!/bin/sh
+# Pre-remove: stop the service, which puts the launcher's keyboard link back.
 set -e
 
 case "$1" in
     remove|deconfigure)
         systemctl stop zerocontrol.service 2>/dev/null || true
         systemctl disable zerocontrol.service 2>/dev/null || true
+        rm -f /etc/modules-load.d/zerocontrol.conf
         ;;
 esac
 
