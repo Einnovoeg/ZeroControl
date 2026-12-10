@@ -6,11 +6,12 @@
   "description": "Gamepad input to launcher key events for the Cardputer Zero",
   "store": {
     "summary": "Controller input remapping for the Cardputer Zero launcher",
-    "description": "ZeroControl turns a USB or Bluetooth gamepad into launcher keys, so the Cardputer Zero can be driven without the keyboard. Face and shoulder buttons become confirm, back and page keys, and the left stick covers all four directions: push up or left and the launcher moves up or left, and holding a direction repeats it like a held arrow key. Dead zones are measured against the axis range each pad reports, so controllers with short or off-centre sticks still register. Per-device remaps, saved profiles, calibration, macros, controllers plugged in after start, and automatic release of held keys when a pad is unplugged are all handled.",
+    "description": "ZeroControl turns a USB or Bluetooth gamepad into launcher keys, so the Cardputer Zero can be driven without the keyboard. One face button launches the app under the cursor, and the other buttons, the d-pad and the stick step through the grid; holding a direction repeats it like a held arrow key. Dead zones are measured against the axis range each pad reports, so controllers with short or off-centre sticks still register. Per-device remaps, saved profiles, calibration, macros, controllers plugged in after start, and automatic release of held keys when a pad is unplugged are all handled.",
     "categories": ["Hardware & IoT"],
     "screenshots": ["screenshots/help.png", "screenshots/mapping.png"],
     "icon": "icon.png",
     "license": "MIT",
+    "source_repo": "https://github.com/einnovoeg/ZeroControl",
     "author": {
       "github": "einnovoeg",
       "display_name": "Einnovoeg"

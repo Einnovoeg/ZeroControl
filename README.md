@@ -10,9 +10,10 @@ picks up a controller you plug in later.
 
 ## What it does
 
-- Face and shoulder buttons become confirm, back and page keys.
-- The left stick presses the four directions. Hold a direction and it repeats,
-  like a held arrow key.
+- A face button launches the app under the cursor; other buttons and the
+  d-pad step through the grid.
+- The stick and the d-pad step through the grid. Hold a direction and it
+  repeats.
 - Dead zones follow the range each pad reports, so pads with short or off-centre
   sticks still register.
 - Saved settings: per-controller thresholds, per-device remaps, remap profiles
@@ -20,6 +21,29 @@ picks up a controller you plug in later.
 - A controller plugged in after start is picked up without a restart.
 - A key still held when you unplug the pad is released, so the launcher does not
   get a stuck key.
+
+## Key map
+
+APPLaunch's home screen acts on three keys only. `KEY_LEFT` and `KEY_RIGHT`
+switch items when pressed, and `KEY_ENTER` launches the current app when
+released. `KEY_UP`, `KEY_DOWN`, `KEY_BACK`, `KEY_MENU`, `KEY_HOME`, `KEY_ESC`
+and the page keys do nothing there, so no default below uses them.
+
+| Pad input | Launcher key | On the home screen |
+| --- | --- | --- |
+| A (south face), Y (north face), START | `KEY_ENTER` | launch the current app |
+| X (west face), L1, SELECT | `KEY_LEFT` | next item |
+| B (east face), R1 | `KEY_RIGHT` | previous item |
+| D-pad left, stick left, d-pad up, stick up | `KEY_LEFT` | next item |
+| D-pad right, stick right, d-pad down, stick down | `KEY_RIGHT` | previous item |
+
+Because the launcher has no vertical movement, stick up and down repeat
+`KEY_LEFT` and `KEY_RIGHT` instead of `KEY_UP` and `KEY_DOWN`. Holding a
+direction repeats it.
+
+Any of these can be changed per pad with `map_button()`, for example
+`map_button(device, "BTN_EAST", "KEY_ESC")` to get a back button inside the
+launcher's own pages, which do handle ESC.
 
 ## What does not work yet
 
@@ -35,7 +59,7 @@ picks up a controller you plug in later.
 
 ## Please help
 
-This is an early release. It passes 31 unit tests, but it has not been through
+This is an early release. It passes 34 unit tests, but it has not been through
 wide hardware testing. Useful reports:
 
 - Your pad model, and whether it is on USB or Bluetooth.

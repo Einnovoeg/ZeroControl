@@ -2,9 +2,12 @@ from zerocontrol.core import *
 
 __all__ = [
     "ABS_X",
+    "BTN_DPAD_LEFT",
+    "BTN_DPAD_RIGHT",
     "BTN_DPAD_UP",
     "BTN_DPAD_DOWN",
     "BTN_EAST",
+    "BTN_NORTH",
     "BTN_WEST",
     "BTN_SOUTH",
     "BTN_TL",

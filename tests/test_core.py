@@ -24,24 +24,28 @@ class ControllerInputMapperTests(unittest.TestCase):
     def setUp(self):
         self.mapper = ControllerInputMapper()
 
-    def test_dpad_up_becomes_launcher_up_key(self):
+    def test_dpad_up_switches_to_the_next_item(self):
+        # The home screen has no vertical movement, so d-pad up presses the key
+        # that moves the selection instead of KEY_UP, which does nothing there.
         self.assertEqual(
             self.mapper.handle_key_event("pad-1", BTN_DPAD_UP, 1),
-            [KeyTransition(KEY_UP, True)],
+            [KeyTransition(KEY_LEFT, True)],
         )
         self.assertEqual(
             self.mapper.handle_key_event("pad-1", BTN_DPAD_UP, 0),
-            [KeyTransition(KEY_UP, False)],
+            [KeyTransition(KEY_LEFT, False)],
         )
 
-    def test_face_buttons_map_to_confirm_and_back(self):
+    def test_face_buttons_launch_and_step_back(self):
         self.assertEqual(
             self.mapper.handle_key_event("pad-1", BTN_SOUTH, 1),
             [KeyTransition(KEY_ENTER, True)],
         )
+        # B steps to the previous item. KEY_ESC is never a default, because the
+        # home screen ignores it and a dead button is what this map avoids.
         self.assertEqual(
             self.mapper.handle_key_event("pad-1", BTN_EAST, 1),
-            [KeyTransition(KEY_ESC, True)],
+            [KeyTransition(KEY_RIGHT, True)],
         )
 
     def test_left_stick_uses_dead_zone_and_hysteresis(self):
@@ -58,12 +62,14 @@ class ControllerInputMapperTests(unittest.TestCase):
             [KeyTransition(KEY_RIGHT, False)],
         )
 
-    def test_stick_covers_all_four_directions(self):
+    def test_every_stick_direction_reaches_the_launcher(self):
+        # Up and down repeat LEFT and RIGHT, because the home screen has no
+        # vertical key. No direction is dead.
         cases = [
             (ABS_X, 20_000, KEY_RIGHT),
             (ABS_X, -20_000, KEY_LEFT),
-            (ABS_Y, 20_000, KEY_DOWN),
-            (ABS_Y, -20_000, KEY_UP),
+            (ABS_Y, 20_000, KEY_RIGHT),
+            (ABS_Y, -20_000, KEY_LEFT),
         ]
         for axis, value, key in cases:
             with self.subTest(axis=axis, value=value):
@@ -98,9 +104,11 @@ class ControllerInputMapperTests(unittest.TestCase):
             mapper.handle_axis_event("pad-1", ABS_X, 178, 0, 255),
             [],
         )
+        # 20 on 0..255 is far below neutral, so this is "up", which presses the
+        # key that moves to the next item.
         self.assertEqual(
             mapper.handle_axis_event("pad-1", ABS_Y, 20, 0, 255),
-            [KeyTransition(KEY_UP, True)],
+            [KeyTransition(KEY_LEFT, True)],
         )
         # An axis with no width cannot be interpreted; it is ignored.
         self.assertEqual(mapper.handle_axis_event("pad-1", ABS_X, 0, 0, 0), [])
@@ -133,13 +141,13 @@ class ControllerInputMapperTests(unittest.TestCase):
         mapper.repeat_interval = 0.1
 
         mapper.handle_key_event("pad-1", BTN_DPAD_UP, 1, now=0.0)
-        self.assertEqual(mapper.repeats(now=0.0), [KeyTransition(KEY_UP, True)])
+        self.assertEqual(mapper.repeats(now=0.0), [KeyTransition(KEY_LEFT, True)])
         self.assertEqual(mapper.repeats(now=0.05), [])
-        self.assertEqual(mapper.repeats(now=0.1), [KeyTransition(KEY_UP, True)])
+        self.assertEqual(mapper.repeats(now=0.1), [KeyTransition(KEY_LEFT, True)])
 
         # Confirm is a one-shot: holding it must not fire it again.
         mapper.handle_key_event("pad-1", BTN_SOUTH, 1, now=0.2)
-        self.assertEqual(mapper.repeats(now=1.0), [KeyTransition(KEY_UP, True)])
+        self.assertEqual(mapper.repeats(now=1.0), [KeyTransition(KEY_LEFT, True)])
 
         mapper.handle_key_event("pad-1", BTN_DPAD_UP, 0, now=1.1)
         self.assertIsNone(mapper.next_repeat_in(now=1.1))
@@ -148,7 +156,7 @@ class ControllerInputMapperTests(unittest.TestCase):
         self.mapper.handle_axis_event("pad-1", ABS_Y, -20_000, *STICK, now=0.0)
         self.assertIsNotNone(self.mapper.next_repeat_in(now=0.0))
         self.assertEqual(
-            self.mapper.release_device("pad-1"), [KeyTransition(KEY_UP, False)]
+            self.mapper.release_device("pad-1"), [KeyTransition(KEY_LEFT, False)]
         )
         self.assertIsNone(self.mapper.next_repeat_in(now=0.0))
         self.assertEqual(self.mapper.repeats(now=10.0), [])
@@ -165,6 +173,28 @@ class ControllerInputMapperTests(unittest.TestCase):
         self.assertEqual(self.mapper.handle_keyboard_event(KEY_RIGHT, 0), [])
         self.assertEqual(
             self.mapper.release_device("pad-1"), [KeyTransition(KEY_RIGHT, False)]
+        )
+
+    def test_one_axis_does_not_release_the_key_the_other_holds(self):
+        # Up (ABS_Y negative) and right (ABS_X positive) both press launcher
+        # keys, and they share LEFT/RIGHT, so pushing diagonally must not let
+        # one axis cancel the key the other axis holds.
+        self.assertEqual(
+            self.mapper.handle_axis_event("pad-1", ABS_Y, -20_000, *STICK),
+            [KeyTransition(KEY_LEFT, True)],
+        )
+        self.assertEqual(
+            self.mapper.handle_axis_event("pad-1", ABS_X, 20_000, *STICK),
+            [KeyTransition(KEY_RIGHT, True)],
+        )
+        # Letting go of Y releases only the key Y held; the key X holds stays.
+        self.assertEqual(
+            self.mapper.handle_axis_event("pad-1", ABS_Y, 0, *STICK),
+            [KeyTransition(KEY_LEFT, False)],
+        )
+        self.assertEqual(
+            self.mapper.handle_axis_event("pad-1", ABS_X, 0, *STICK),
+            [KeyTransition(KEY_RIGHT, False)],
         )
 
     def test_disconnect_releases_held_controller_buttons(self):

@@ -15,9 +15,12 @@ Macro = namedtuple("Macro", ["name", "sequence", "delay"])
 # Controller button and axis constants
 ABS_X = "ABS_X"
 ABS_Y = "ABS_Y"
+BTN_DPAD_LEFT = "BTN_DPAD_LEFT"
+BTN_DPAD_RIGHT = "BTN_DPAD_RIGHT"
 BTN_DPAD_UP = "BTN_DPAD_UP"
 BTN_DPAD_DOWN = "BTN_DPAD_DOWN"
 BTN_EAST = "BTN_EAST"
+BTN_NORTH = "BTN_NORTH"
 BTN_WEST = "BTN_WEST"
 BTN_SOUTH = "BTN_SOUTH"
 BTN_TL = "BTN_TL"
@@ -43,11 +46,17 @@ KEY_HOME = "KEY_HOME"
 REPEATING_KEYS = frozenset({KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT})
 
 #: Stick direction → launcher key. evdev reports "up" as negative ABS_Y.
+#:
+#: The APPLaunch home screen only acts on LEFT, RIGHT and ENTER, so the stick
+#: has no vertical key: up presses KEY_LEFT (next item) and down presses
+#: KEY_RIGHT (previous item), the same as the horizontal directions. Other
+#: launcher pages and apps that read KEY_UP / KEY_DOWN lose those from the
+#: stick, which is why both keys stay available for remaps.
 AXIS_DIRECTION_KEYS = {
     (ABS_X, 1): KEY_RIGHT,
     (ABS_X, -1): KEY_LEFT,
-    (ABS_Y, 1): KEY_DOWN,
-    (ABS_Y, -1): KEY_UP,
+    (ABS_Y, 1): KEY_RIGHT,
+    (ABS_Y, -1): KEY_LEFT,
 }
 
 class ControllerInputMapper:
@@ -66,8 +75,12 @@ class ControllerInputMapper:
     def __init__(self):
         # Per-device tracking of held keyboard keys
         self.held_keys: dict[str, set[str]] = {}
-        # Per-device tracking of axis-derived keys (e.g., KEY_RIGHT from stick, KEY_DOWN from Y axis)
+        # Keys the axes are currently holding down, one set per device.
         self.held_axis_keys: dict[str, set[str]] = {}
+        # Direction each axis is deflected in (+1 or -1), one entry per device.
+        # Kept per axis so that both axes may press the same launcher key, which
+        # they do now: up and left both press KEY_LEFT.
+        self.axis_state: dict[str, dict[str, int]] = {}
         # Per-controller calibration: device_id -> {dead_zone, press_threshold, release_threshold}
         self.controller_thresholds: dict[str, dict[str, float]] = {}
         # Per-device button remappings: device_id -> {button: key}
@@ -176,7 +189,10 @@ class ControllerInputMapper:
         Each direction is handled independently:
 
           ABS_X positive → KEY_RIGHT, ABS_X negative → KEY_LEFT
-          ABS_Y positive → KEY_DOWN,  ABS_Y negative → KEY_UP
+          ABS_Y positive → KEY_RIGHT, ABS_Y negative → KEY_LEFT
+
+        There is no vertical key because the APPLaunch home screen ignores
+        KEY_UP and KEY_DOWN; see ``AXIS_DIRECTION_KEYS``.
 
         A direction presses once the deflection reaches ``press_threshold``
         and releases below ``release_threshold``; the gap is the hysteresis
@@ -200,6 +216,7 @@ class ControllerInputMapper:
             return []
         self.held_keys.setdefault(device, set())
         held_axis = self.held_axis_keys.setdefault(device, set())
+        state = self.axis_state.setdefault(device, {})
         repeats = self._repeat_due.setdefault(device, {})
 
         deflection = self._deflection(value, min_val, max_val)
@@ -210,21 +227,37 @@ class ControllerInputMapper:
         keyboard_held = self.held_keys.get("keyboard", set())
         now = time.monotonic() if now is None else now
 
+        # Decide this axis's direction, with hysteresis so a stick resting near
+        # the threshold does not chatter.
+        press, release = thrs["press_threshold"], thrs["release_threshold"]
+        current = state.get(axis)
+        if deflection >= press:
+            state[axis] = 1
+        elif deflection <= -press:
+            state[axis] = -1
+        elif current is not None and deflection * current >= release:
+            state[axis] = current  # still inside the band: keep holding
+        else:
+            state.pop(axis, None)
+
+        # Both axes may now press the same key (up and left are both KEY_LEFT),
+        # so the keys to hold are the union over the axes. Tracking the union
+        # stops one axis from releasing the key the other one holds.
+        wanted = {
+            AXIS_DIRECTION_KEYS[(held, sign)]
+            for held, sign in state.items()
+            if held in (ABS_X, ABS_Y)
+        } - keyboard_held
+
         transitions: list[KeyTransition] = []
-        for sign in (1, -1):
-            key = AXIS_DIRECTION_KEYS[(axis, sign)]
-            if key in keyboard_held:
-                continue
-            amount = deflection * sign
-            if key in held_axis:
-                if amount < thrs["release_threshold"]:
-                    held_axis.discard(key)
-                    repeats.pop(key, None)
-                    transitions.append(KeyTransition(key, False))
-            elif amount >= thrs["press_threshold"]:
-                held_axis.add(key)
-                repeats[key] = now + self.repeat_delay
-                transitions.append(KeyTransition(key, True))
+        for key in sorted(held_axis - wanted):
+            held_axis.discard(key)
+            repeats.pop(key, None)
+            transitions.append(KeyTransition(key, False))
+        for key in sorted(wanted - held_axis):
+            held_axis.add(key)
+            repeats[key] = now + self.repeat_delay
+            transitions.append(KeyTransition(key, True))
         return transitions
 
     @staticmethod
@@ -390,6 +423,8 @@ class ControllerInputMapper:
             for key in list(self.held_axis_keys[device]):
                 transitions.append(KeyTransition(key, False))
             self.held_axis_keys[device].clear()
+        # An unplugged pad must not leave a remembered stick direction behind.
+        self.axis_state.pop(device, None)
 
         # Also release any keyboard-held keys (shared state across devices)
         if "keyboard" in self.held_keys:
@@ -406,16 +441,18 @@ class ControllerInputMapper:
     def _map_controller_button(self, button: str, device: str = "") -> Optional[str]:
         """Map a controller button constant to its keyboard equivalent.
 
-        The CardPuter Zero launcher maps:
-          BTN_DPAD_UP   → KEY_UP
-          BTN_DPAD_DOWN → KEY_DOWN
-          BTN_SOUTH     → KEY_ENTER (confirm)
-          BTN_EAST      → KEY_ESC (back)
-          BTN_WEST      → KEY_BACK
-          BTN_TL        → KEY_PAGE_UP
-          BTN_TR        → KEY_PAGE_DOWN
-          BTN_SELECT    → KEY_MENU
-          BTN_START     → KEY_HOME
+        The APPLaunch home screen acts on three keys only: KEY_LEFT and
+        KEY_RIGHT switch items on press, and KEY_ENTER launches the current
+        app on release. KEY_UP, KEY_DOWN, KEY_ESC, KEY_BACK, KEY_MENU,
+        KEY_HOME and the page keys do nothing there.
+
+        Every default therefore lands on one of those three keys, so no button
+        is dead on the home screen:
+          BTN_SOUTH, BTN_NORTH, BTN_START → KEY_ENTER (launch)
+          BTN_WEST, BTN_TL, BTN_SELECT    → KEY_LEFT  (next item)
+          BTN_EAST, BTN_TR                → KEY_RIGHT (previous item)
+          BTN_DPAD_LEFT, BTN_DPAD_UP      → KEY_LEFT
+          BTN_DPAD_RIGHT, BTN_DPAD_DOWN   → KEY_RIGHT
 
         Per-device remappings set via `map_button()` take priority over these defaults.
 
@@ -430,15 +467,18 @@ class ControllerInputMapper:
 
         # Fall back to default mappings
         mapping: dict[str, str] = {
-            BTN_DPAD_UP: KEY_UP,
-            BTN_DPAD_DOWN: KEY_DOWN,
             BTN_SOUTH: KEY_ENTER,
-            BTN_EAST: KEY_ESC,
-            BTN_WEST: KEY_BACK,
-            BTN_TL: KEY_PAGE_UP,
-            BTN_TR: KEY_PAGE_DOWN,
-            BTN_SELECT: KEY_MENU,
-            BTN_START: KEY_HOME,
+            BTN_NORTH: KEY_ENTER,
+            BTN_START: KEY_ENTER,
+            BTN_WEST: KEY_LEFT,
+            BTN_TL: KEY_LEFT,
+            BTN_SELECT: KEY_LEFT,
+            BTN_EAST: KEY_RIGHT,
+            BTN_TR: KEY_RIGHT,
+            BTN_DPAD_LEFT: KEY_LEFT,
+            BTN_DPAD_UP: KEY_LEFT,
+            BTN_DPAD_RIGHT: KEY_RIGHT,
+            BTN_DPAD_DOWN: KEY_RIGHT,
         }
         return mapping.get(button)
 
