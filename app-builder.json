@@ -1,7 +1,7 @@
 {
   "app_name": "ZeroControl",
   "package_name": "zerocontrol",
-  "version": "0.1",
+  "version": "0.2",
   "bin_name": "zerocontrol",
   "description": "Gamepad input to launcher key events for the Cardputer Zero",
   "store": {

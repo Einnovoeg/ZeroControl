@@ -13,14 +13,13 @@ Type=simple
 User=_TARGET_USER_
 SupplementaryGroups=input video
 Environment=XDG_RUNTIME_DIR=/run/user/_TARGET_UID_
-# Needed to re-point /dev/input/by-path/platform-3f804000.i2c-event at the
-# virtual keyboard, which is the only way APPLaunch sees other keys. The path
-# is the only file ZeroControl writes outside its own home.
-AmbientCapabilities=CAP_DAC_OVERRIDE
-CapabilityBoundingSet=CAP_DAC_OVERRIDE
+# No capability is used. /usr/bin/python3.13 on this image has the
+# cap_net_raw file capability, and an exec of a file with file capabilities
+# clears the ambient set, so AmbientCapabilities never reaches Python. A
+# bounding set without cap_net_raw makes that exec fail with EPERM.
 ExecStart=/usr/share/APPLaunch/bin/zerocontrol
-# Put the keyboard link back and restart APPLaunch when the service stops, so
-# the built-in keypad keeps working after a crash or a removal.
+# Remove the launcher drop-in and restart APPLaunch when the service stops,
+# so the built-in keypad keeps working after a crash or a removal.
 ExecStopPost=/usr/share/APPLaunch/bin/zerocontrol --restore
 Restart=on-failure
 RestartSec=3

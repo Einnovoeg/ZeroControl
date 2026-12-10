@@ -47,21 +47,25 @@ launcher's own pages, which do handle ESC.
 
 ## How it works
 
-APPLaunch opens exactly one keyboard when it starts, at
-`/dev/input/by-path/platform-3f804000.i2c-event`, and keeps that device. A
-plain virtual keyboard is invisible to it. ZeroControl therefore does what the
-store app `cardputer-remote` does:
+APPLaunch opens exactly one keyboard when it starts and keeps that device. A
+plain virtual keyboard is invisible to it. The launcher picks its keyboard in
+this order: the `keyboard_device` setting, then the
+`LV_LINUX_KEYBOARD_DEVICE` variable, then
+`/dev/input/by-path/platform-3f804000.i2c-event`. ZeroControl uses the variable:
 
 1. it creates a virtual keyboard that copies the real keypad's name and ids,
-2. it points that by-path link at the virtual keyboard,
-3. it grabs the real keypad and forwards its events, so the built-in keyboard
+2. it publishes a stable symlink to it in `~/.local/share/zerocontrol/`,
+3. it sets `LV_LINUX_KEYBOARD_DEVICE` to that symlink in a systemd user
+drop-in for APPLaunch,
+4. it grabs the real keypad and forwards its events, so the built-in keyboard
    keeps working,
-4. it restarts the launcher once, so the launcher opens the new device,
-5. on stop it puts the link back and restarts the launcher again.
+5. it restarts the launcher once, so the launcher opens the new device,
+6. on stop it removes the drop-in and restarts the launcher again, which then
+   opens the built-in keypad.
 
-This is also why the service needs `CAP_DAC_OVERRIDE`: writing the by-path link
-is the only change it makes outside its own home directory. The package sets
-that up, so you do not.
+Steps 2 and 3 stay in your home directory, so the service needs no root and
+no special permission. The package prepares everything; you do not edit the
+launcher.
 
 ## What does not work yet
 
@@ -93,7 +97,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.1-m5stack1_arm64.deb
+apt install ./zerocontrol_0.2-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that

@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-r",
         "--restore",
         action="store_true",
-        help="point the launcher back at the real keypad and exit (service stop hook)",
+        help="point the launcher back at the built-in keypad and exit",
     )
     return parser
 
@@ -60,11 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
 def _open_output():
     """Open the keyboard the launcher reads.
 
-    APPLaunch opens only the device behind
-    ``/dev/input/by-path/platform-3f804000.i2c-event``, so this takes that path
-    over (see :mod:`zerocontrol.takeover`). When the takeover is not possible
-    the daemon still runs with a plain virtual keyboard, which other programs
-    do read.
+    APPLaunch reads only the one keyboard it opens at start, so this makes the
+    launcher read the virtual one (see :mod:`zerocontrol.takeover`). When that
+    is not possible the daemon still runs with a plain virtual keyboard, which
+    other programs do read.
     """
     from . import backend, takeover
 
@@ -88,10 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.restore:
         from . import takeover
 
-        moved = takeover.restore_link()
-        takeover.restart_launcher()
-        state = "restored" if moved else "already in place"
-        print(f"zerocontrol: launcher keyboard link {state}")
+        removed = takeover.restore()
+        state = "cleaned up" if removed else "nothing to clean up"
+        print(f"zerocontrol: launcher keyboard {state}, launcher restarted")
         return 0
 
     try:
