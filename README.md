@@ -77,7 +77,7 @@ that up, so you do not.
 
 ## Please help
 
-This is an early release. It passes 34 unit tests, but it has not been through
+This is an early release. It passes 37 unit tests, but it has not been through
 wide hardware testing. Useful reports:
 
 - Your pad model, and whether it is on USB or Bluetooth.
