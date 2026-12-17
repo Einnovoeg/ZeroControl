@@ -11,6 +11,9 @@ Type=simple
 # (UID 1000 on the shipped image).
 User=_TARGET_USER_
 SupplementaryGroups=input video
+# Needed so the daemon can restart the user service APPLaunch.service when it
+# points the launcher at ZeroControl's virtual keyboard.
+Environment=XDG_RUNTIME_DIR=/run/user/_TARGET_UID_
 # No capability is used: /dev/uinput is root:input 0660, so the input group is
 # enough to create the virtual keyboard.
 ExecStart=/usr/share/APPLaunch/bin/zerocontrol

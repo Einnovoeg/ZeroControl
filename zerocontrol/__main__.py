@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    from . import backend
+    from . import backend, launcher
     from .daemon import RESCAN_INTERVAL, ZeroControlDaemon
 
     try:
@@ -70,7 +70,9 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     try:
-        output = backend.KeyboardOutput()
+        # The launcher reads only the keyboard it opens at start, so this also
+        # points APPLaunch at the virtual keyboard (see zerocontrol.launcher).
+        output = launcher.open_keyboard()
     except backend.BackendUnavailable as exc:
         for device in devices:
             device.close()

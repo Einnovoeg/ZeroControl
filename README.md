@@ -37,14 +37,24 @@ controller you connect later.
 ## How it works
 
 ZeroControl reads the gamepad with evdev and writes the mapped keys to a
-virtual keyboard with uinput. It does not grab or change the built-in keypad.
+virtual keyboard with uinput. It does not remap the built-in keypad; it only
+copies the keypad's events into the virtual keyboard so the physical keyboard
+keeps working.
+
+APPLaunch opens only one keyboard at start: its built-in keypad. So ZeroControl
+points APPLaunch at its virtual keyboard. It makes a stable link to the virtual
+keyboard, adds a small systemd user drop-in for `APPLaunch.service` that sets
+`LV_LINUX_KEYBOARD_DEVICE`, and restarts the launcher once. The link and the
+drop-in are in the user's home, so no root permission is needed. When ZeroControl
+stops, it removes the drop-in and the link and restarts APPLaunch on the
+built-in keypad again.
 
 ## What does not work yet
 
-- APPLaunch opens only one keyboard when it starts: its built-in keypad. It
-  does not read the virtual keyboard ZeroControl creates, so these keys do not
-  reach the launcher home screen. Programs that read all keyboards will see
-  them.
+- The launcher link uses APPLaunch's user service and the
+  `LV_LINUX_KEYBOARD_DEVICE` setting. If a future APPLaunch changes that,
+  ZeroControl falls back to a plain virtual keyboard and the launcher will
+  ignore it.
 - There is no config file or on-device menu. The key map is the table in
   `zerocontrol/core.py`.
 - Bluetooth pads are not verified. The code path is the same evdev path as
@@ -68,12 +78,14 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.4-m5stack1_arm64.deb
+apt install ./zerocontrol_0.5-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
 lets the `input` group write to `/dev/uinput`, and a `modules-load.d` file for
-`uinput`. It starts on install and on every boot.
+`uinput`. It starts on install and on every boot. Starting the service makes
+APPLaunch open the ZeroControl virtual keyboard; stopping the service puts the
+launcher back on the built-in keypad.
 
 To run it by hand:
 
