@@ -1,26 +1,19 @@
 [Unit]
-Description=ZeroControl gamepad to launcher key mapper
-# At boot the keypad and the uinput module can appear after this unit starts,
-# so keep retrying instead of tripping systemd's start rate limit.
+Description=ZeroControl gamepad to keyboard remapper
+# At boot the uinput module can appear after this unit starts, so keep retrying
+# instead of tripping systemd's start rate limit.
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 # Apps must not run as root. The account name is chosen by the first-boot
 # wizard, so postinst replaces these placeholders with the first normal user
-# (UID 1000 on the shipped image). cardputer-remote, a published store app,
-# resolves its service user the same way.
+# (UID 1000 on the shipped image).
 User=_TARGET_USER_
 SupplementaryGroups=input video
-Environment=XDG_RUNTIME_DIR=/run/user/_TARGET_UID_
-# No capability is used. /usr/bin/python3.13 on this image has the
-# cap_net_raw file capability, and an exec of a file with file capabilities
-# clears the ambient set, so AmbientCapabilities never reaches Python. A
-# bounding set without cap_net_raw makes that exec fail with EPERM.
+# No capability is used: /dev/uinput is root:input 0660, so the input group is
+# enough to create the virtual keyboard.
 ExecStart=/usr/share/APPLaunch/bin/zerocontrol
-# Remove the launcher drop-in and restart APPLaunch when the service stops,
-# so the built-in keypad keeps working after a crash or a removal.
-ExecStopPost=/usr/share/APPLaunch/bin/zerocontrol --restore
 Restart=on-failure
 RestartSec=3
 

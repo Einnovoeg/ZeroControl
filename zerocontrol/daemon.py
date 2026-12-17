@@ -11,12 +11,12 @@ RESCAN_INTERVAL = 2.0
 
 
 class ZeroControlDaemon:
-    """Translate controller events into launcher key events.
+    """Translate controller events into keyboard key events.
 
     Passing a *discovery* callable that takes ``exclude`` (a set of paths that
     are already open) and returns open device readers makes the loop keep
     running while nothing is attached: it rescans every ``rescan_interval``
-    seconds, so a controller plugged in after the service started is picked up
+    seconds, so a controller connected after the service started is picked up
     without a restart, and an unplugged one is dropped from the loop.
     """
 

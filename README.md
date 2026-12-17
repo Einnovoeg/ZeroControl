@@ -1,98 +1,63 @@
 # ZeroControl
 
-Drive the M5Stack Cardputer Zero launcher with a gamepad.
+Use a USB or Bluetooth gamepad as a keyboard on the M5Stack Cardputer Zero.
 
-ZeroControl reads a USB or Bluetooth pad and presses launcher keys for you.
-It runs as a small background service, so it keeps working after a reboot and
-picks up a controller you plug in later.
+ZeroControl reads a controller and presses keyboard keys for you. It runs as a
+small background service, so it keeps working after a reboot and picks up a
+controller you connect later.
 
 ![Key mapping](screenshots/mapping.png)
 
-## What it does
-
-- A face button launches the app under the cursor; other buttons and the
-  d-pad step through the grid.
-- The stick and the d-pad step through the grid. Hold a direction and it
-  repeats.
-- Dead zones follow the range each pad reports, so pads with short or off-centre
-  sticks still register.
-- Saved settings: per-controller thresholds, per-device remaps, remap profiles
-  and macros, stored in one JSON file.
-- A controller plugged in after start is picked up without a restart.
-- A key still held when you unplug the pad is released, so the launcher does not
-  get a stuck key.
-
 ## Key map
 
-APPLaunch's home screen acts on three keys only. `KEY_LEFT` and `KEY_RIGHT`
-switch items when pressed, and `KEY_ENTER` launches the current app when
-released. `KEY_UP`, `KEY_DOWN`, `KEY_BACK`, `KEY_MENU`, `KEY_HOME`, `KEY_ESC`
-and the page keys do nothing there, so no default below uses them.
+| Pad input | Keyboard key |
+| --- | --- |
+| D-pad or left stick up | `KEY_UP` |
+| D-pad or left stick down | `KEY_DOWN` |
+| D-pad or left stick left | `KEY_LEFT` |
+| D-pad or left stick right | `KEY_RIGHT` |
+| A (south face), START | `KEY_ENTER` |
+| B (east face) | `KEY_ESC` |
+| X (north face) | `KEY_BACKSPACE` |
+| Y (west face) | `KEY_MENU` |
+| SELECT | `KEY_BACK` |
+| L1 / LB | `KEY_PAGE_UP` |
+| R1 / RB | `KEY_PAGE_DOWN` |
 
-| Pad input | Launcher key | On the home screen |
-| --- | --- | --- |
-| A (south face), Y (north face), START | `KEY_ENTER` | launch the current app |
-| X (west face), L1, SELECT | `KEY_LEFT` | next item |
-| B (east face), R1 | `KEY_RIGHT` | previous item |
-| D-pad left, stick left, d-pad up, stick up | `KEY_LEFT` | next item |
-| D-pad right, stick right, d-pad down, stick down | `KEY_RIGHT` | previous item |
-
-Two pad habits are handled too. A pad that labels its buttons by console
-letter (`BTN_A`, `BTN_B`, `BTN_X`, `BTN_Y`) is read as the matching face
-button. A d-pad that reports as a hat switch (`ABS_HAT0X`, `ABS_HAT0Y`), as
-the Xbox Wireless Controller does, steers like the stick. Both were checked on
-the device.
-
-Because the launcher has no vertical movement, stick up and down repeat
-`KEY_LEFT` and `KEY_RIGHT` instead of `KEY_UP` and `KEY_DOWN`. Holding a
-direction repeats it.
-
-Any of these can be changed per pad with `map_button()`, for example
-`map_button(device, "BTN_EAST", "KEY_ESC")` to get a back button inside the
-launcher's own pages, which do handle ESC.
+- Hold a direction and it repeats.
+- Dead zones follow the range each pad reports, so pads with short or off-centre
+  sticks still register.
+- A controller connected after start is picked up without a restart.
+- A key still held when you disconnect the pad is released, so no key sticks.
+- Pads that label their face buttons by console letter (`BTN_A`, `BTN_B`,
+  `BTN_X`, `BTN_Y`) are read as the matching face button. A d-pad that reports
+  as a hat switch (`ABS_HAT0X`, `ABS_HAT0Y`), as the Xbox Wireless Controller
+  does, works like the stick. Both were checked on the device.
 
 ## How it works
 
-APPLaunch opens exactly one keyboard when it starts and keeps that device. A
-plain virtual keyboard is invisible to it. The launcher picks its keyboard in
-this order: the `keyboard_device` setting, then the
-`LV_LINUX_KEYBOARD_DEVICE` variable, then
-`/dev/input/by-path/platform-3f804000.i2c-event`. ZeroControl uses the variable:
-
-1. it creates a virtual keyboard that copies the real keypad's name and ids,
-2. it publishes a stable symlink to it in `~/.local/share/zerocontrol/`,
-3. it sets `LV_LINUX_KEYBOARD_DEVICE` to that symlink in a systemd user
-drop-in for APPLaunch,
-4. it grabs the real keypad and forwards its events, so the built-in keyboard
-   keeps working,
-5. it restarts the launcher once, so the launcher opens the new device,
-6. on stop it removes the drop-in and restarts the launcher again, which then
-   opens the built-in keypad.
-
-Steps 2 and 3 stay in your home directory, so the service needs no root and
-no special permission. The package prepares everything; you do not edit the
-launcher.
+ZeroControl reads the gamepad with evdev and writes the mapped keys to a
+virtual keyboard with uinput. It does not grab or change the built-in keypad.
 
 ## What does not work yet
 
-- A remap target outside the built-in key list is not guaranteed. The virtual
-  keyboard only advertises the keys in `KEY_NAMES` in `zerocontrol/backend.py`.
-- There is no on-device menu. Calibration, remaps and macros are set by editing
-  the config file.
-- Bluetooth pads are not verified. The code path is the same evdev path as USB,
-  but nobody has reported a Bluetooth test yet.
-- Settings written by a build older than 0.1 can map the stick wrongly, because
-  the thresholds are now a fraction of each axis half-range. Delete
-  `~/.config/zerocontrol/config.json` once after upgrading.
+- APPLaunch opens only one keyboard when it starts: its built-in keypad. It
+  does not read the virtual keyboard ZeroControl creates, so these keys do not
+  reach the launcher home screen. Programs that read all keyboards will see
+  them.
+- There is no config file or on-device menu. The key map is the table in
+  `zerocontrol/core.py`.
+- Bluetooth pads are not verified. The code path is the same evdev path as
+  USB, but nobody has reported a Bluetooth test yet.
 
 ## Please help
 
-This is an early release. It passes 43 unit tests, but it has not been through
-wide hardware testing. Useful reports:
+This is an early release. It has not been through wide hardware testing.
+Useful reports:
 
 - Your pad model, and whether it is on USB or Bluetooth.
 - The output of `zerocontrol --list`.
-- What the launcher did when you pressed each button and moved the stick.
+- Which keys you expected each button to send.
 
 Open an issue with that, or send a pull request with the fix.
 
@@ -103,7 +68,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.3-m5stack1_arm64.deb
+apt install ./zerocontrol_0.4-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
@@ -116,13 +81,11 @@ To run it by hand:
 zerocontrol --verbose          # print every key transition
 zerocontrol --list             # list detected pads and exit
 zerocontrol --device /dev/input/event3
-zerocontrol --config /path/to/config.json
 ```
 
-Settings live in `~/.config/zerocontrol/config.json` (or `$XDG_CONFIG_HOME`).
 `postinst` binds the service to the first normal account, which is the account
-the first-boot wizard creates and the one APPLaunch runs as, so that is the
-config it reads.
+the first-boot wizard creates, so it can read the controller and write to
+`/dev/uinput`.
 
 ## Build from source
 

@@ -1,29 +1,3 @@
-from zerocontrol.core import *
+from .core import ControllerInputMapper, KeyTransition
 
-__all__ = [
-    "ABS_X",
-    "BTN_DPAD_LEFT",
-    "BTN_DPAD_RIGHT",
-    "BTN_DPAD_UP",
-    "BTN_DPAD_DOWN",
-    "BTN_EAST",
-    "BTN_NORTH",
-    "BTN_WEST",
-    "BTN_SOUTH",
-    "BTN_TL",
-    "BTN_TR",
-    "EV_KEY",
-    "KEY_ENTER",
-    "KEY_ESC",
-    "KEY_RIGHT",
-    "KEY_UP",
-    "KEY_DOWN",
-    "KEY_LEFT",
-    "KEY_BACK",
-    "KEY_PAGE_UP",
-    "KEY_PAGE_DOWN",
-    "KEY_MENU",
-    "KEY_HOME",
-    "ControllerInputMapper",
-    "KeyTransition",
-]
+__all__ = ["ControllerInputMapper", "KeyTransition"]

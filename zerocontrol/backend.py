@@ -46,17 +46,15 @@ KEY_NAMES = (
     "KEY_DOWN",
     "KEY_LEFT",
     "KEY_BACK",
+    "KEY_BACKSPACE",
     "KEY_PAGE_UP",
     "KEY_PAGE_DOWN",
     "KEY_MENU",
-    "KEY_HOME",
 )
 
 # python-evdev spells these two Linux names without the second underscore.
-# The app keeps its own spelling, so saved configs stay valid; this table is the
-# only place that knows the difference. Found on a real device: without it,
-# KeyboardOutput() raised BackendUnavailable on KEY_PAGE_UP and the daemon never
-# started.
+# The app keeps its own spelling; this table is the only place that knows the
+# difference.
 CODE_ALIASES = {
     "KEY_PAGE_UP": "KEY_PAGEUP",
     "KEY_PAGE_DOWN": "KEY_PAGEDOWN",
@@ -67,9 +65,8 @@ _CODE_NAMES: "dict[tuple[int, int], str] | None" = None
 
 #: Some pads label their face buttons by console letter instead of by
 #: position. Measured on an Xbox Wireless Controller on this device: the face
-#: buttons arrive as BTN_A, BTN_B, BTN_X and BTN_Y, which left the mapper
-#: without a rule for X and Y. The mapper keeps evdev's positional names, so
-#: every alias is folded onto one of those here.
+#: buttons arrive as BTN_A, BTN_B, BTN_X and BTN_Y, so fold them onto the
+#: positional names the mapper uses.
 BUTTON_ALIASES = {
     "BTN_A": "BTN_SOUTH",
     "BTN_B": "BTN_EAST",

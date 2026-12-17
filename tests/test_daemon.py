@@ -3,9 +3,10 @@ import unittest
 
 from zerocontrol.backend import InputEvent
 from zerocontrol.core import (
+    KEY_DOWN,
     KEY_ENTER,
-    KEY_LEFT,
     KEY_RIGHT,
+    KEY_UP,
     ControllerInputMapper,
 )
 from zerocontrol.daemon import ZeroControlDaemon
@@ -98,13 +99,16 @@ class ZeroControlDaemonTests(unittest.TestCase):
         )
         self.assertEqual(self.output.events, [])
 
-    def test_vertical_axis_steps_to_the_previous_item(self):
-        # Down on the stick has no vertical key on the home screen, so it steps
-        # to the previous item instead.
+    def test_vertical_axis_sends_up_and_down(self):
         self.daemon.dispatch(
             "pad-1", InputEvent("abs", "ABS_Y", 20_000, -32_768, 32_767)
         )
-        self.assertEqual(self.output.events, [(KEY_RIGHT, True)])
+        self.daemon.dispatch(
+            "pad-1", InputEvent("abs", "ABS_Y", -20_000, -32_768, 32_767)
+        )
+        self.assertEqual(
+            self.output.events, [(KEY_DOWN, True), (KEY_DOWN, False), (KEY_UP, True)]
+        )
 
     def test_unknown_event_kind_is_ignored(self):
         self.assertEqual(
@@ -120,7 +124,7 @@ class ZeroControlDaemonTests(unittest.TestCase):
         self.output.events.clear()
         self.daemon.release("pad-1")
         self.assertCountEqual(
-            self.output.events, [(KEY_LEFT, False), (KEY_RIGHT, False)]
+            self.output.events, [(KEY_UP, False), (KEY_RIGHT, False)]
         )
 
     def test_run_dispatches_events_and_drops_disconnected_device(self):

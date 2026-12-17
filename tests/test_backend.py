@@ -127,10 +127,7 @@ class CanonicalButtonTests(unittest.TestCase):
             self.assertEqual(backend.canonical_button(name), name)
 
     def test_every_alias_targets_a_mapped_button(self):
-        from zerocontrol.core import ControllerInputMapper
+        from zerocontrol.core import BUTTON_KEYS
 
-        mapper = ControllerInputMapper()
         for alias, target in backend.BUTTON_ALIASES.items():
-            self.assertIsNotNone(
-                mapper._map_controller_button(target), f"{alias} has no rule"
-            )
+            self.assertIn(target, BUTTON_KEYS, f"{alias} has no rule")
