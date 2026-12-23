@@ -55,7 +55,7 @@ LABEL_WIDTH = 16
 INNER_WIDTH = MAX_COLUMNS - 4
 #: Width of the text area between ``│ `` and `` │``.
 CONTENT_WIDTH = MAX_COLUMNS - 4
-APP_VERSION = "1.0"
+APP_VERSION = "1.0.0"
 
 # ---------------------------------------------------------------------------
 # Terminal styling
@@ -390,10 +390,8 @@ class SettingsState:
         if self.view == "main":
             if self.confirm_reset:
                 return "Enter: reset all  Esc: cancel"
-            return "▲▼ move  ⏎ open  ⎋ exit"
-        if self.view == "controls":
-            return "▲▼ move  ◀▶ change  ⎋ back"
-        return "▲▼ move  ◀▶ adjust  ⎋ back"
+            return "Up/Down move  Enter open  Esc exit"
+        return "Up/Down move  Left/Right set  Esc back"
 
     # ------------------------------------------------------------------
     # Rendering
@@ -451,14 +449,16 @@ class SettingsState:
                 content.add("No pad - connect a controller")
         return content
 
-    def _wrap(self, content: _Row) -> tuple[str, str]:
+    def _wrap(self, content: _Row, accent: bool = False) -> tuple[str, str]:
         """Put *content* between the side borders, padded to the full width.
 
         Callers keep content at or below CONTENT_WIDTH plain columns; the gap
         between the content and the right border is filled with blank cells.
+        A selected row gets a bright green left edge bar instead of the frame
+        border, so the selection is easy to see even without a background bar.
         """
         row = _Row()
-        row.add("│", FRAME)
+        row.add("▌" if accent else "│", BRIGHT_GREEN if accent else FRAME)
         row.add(" ")
         row.plain += content.plain
         row.styled += content.styled
@@ -472,7 +472,7 @@ class SettingsState:
     def _item_row(self, index: int, label: str, selected: bool) -> tuple[str, str]:
         """A list row with icon, label and right-aligned value."""
         content = _Row()
-        marker = "▸" if selected else " "
+        marker = "▶" if selected else " "
         content.add(marker, BRIGHT_GREEN if selected else FRAME)
         content.add(" ")
 
@@ -485,7 +485,7 @@ class SettingsState:
             content.add(" ")
             content.field(value, CONTENT_WIDTH - 1 - 1 - 4 - 1 - LABEL_WIDTH - 1, "right",
                           BRIGHT_WHITE if selected else WHITE)
-            return self._wrap(content)
+            return self._wrap(content, accent=selected)
 
         if self.view == "options":
             row = OPTION_ROWS[index][0]
@@ -510,8 +510,8 @@ class SettingsState:
                 filled = int(round(fraction * gauge_width))
                 if current > low and filled == 0:
                     filled = 1
-                content.add("█" * filled, BRIGHT_CYAN)
-                content.add("░" * (gauge_width - filled), FRAME)
+                content.add("■" * filled, BRIGHT_CYAN)
+                content.add("□" * (gauge_width - filled), FRAME)
                 content.add(" ")
                 content.field(value, 7, "right", value_style)
             else:
@@ -519,7 +519,7 @@ class SettingsState:
                 pill = "[ ON  ]" if on else "[ OFF ]"
                 style = BRIGHT_GREEN if on else FRAME
                 content.field(pill, value_width, "center", style)
-            return self._wrap(content)
+            return self._wrap(content, accent=selected)
 
         # Main menu: icon, label and a short description.
         icon, icon_style, description = MAIN_ICONS.get(
@@ -531,7 +531,7 @@ class SettingsState:
         remaining = CONTENT_WIDTH - 1 - 1 - 4 - 1 - LABEL_WIDTH - 1
         content.add(" ")
         content.field(description, remaining, "left", FRAME)
-        return self._wrap(content)
+        return self._wrap(content, accent=selected)
 
     def _summary_row(self) -> tuple[str, str] | None:
         if self.view != "main":

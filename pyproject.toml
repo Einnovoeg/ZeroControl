@@ -11,6 +11,10 @@ dependencies = [
   "evdev>=1.6; sys_platform == 'linux'",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Einnovoeg/ZeroControl"
+"Buy Me a Coffee" = "https://buymeacoffee.com/einnovoeg"
+
 [project.scripts]
 zerocontrol = "zerocontrol.__main__:main"
 

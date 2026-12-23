@@ -7,6 +7,8 @@ small background service, so it keeps working after a reboot and picks up a
 controller you connect later. The ZeroControl icon opens a settings screen
 where you can change what every button does and tune the controls.
 
+If ZeroControl is useful to you, you can [buy me a coffee](https://buymeacoffee.com/einnovoeg).
+
 ![ZeroControl settings screen](screenshots/settings.png)
 
 ## Settings screen
@@ -128,7 +130,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_1.0-m5stack1_arm64.deb
+apt install ./zerocontrol_1.0.0-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
