@@ -49,10 +49,11 @@ drop-in are in the user's home, so no root permission is needed. When ZeroContro
 stops, it removes the drop-in and the link and restarts APPLaunch on the
 built-in keypad again.
 
-The service and the ZeroControl app entry run the same command. The daemon
-takes a per-user lock, so opening the app entry while the service runs only
-prints `already running` and returns to the launcher. A second copy never
-starts and never replaces the link.
+ZeroControl has no window of its own. The ZeroControl icon in APPLaunch opens
+a small text screen with the service state, the connected gamepad, and the key
+map. Press any key to go back to the launcher. That screen never changes the
+service or the keyboard link. The daemon also takes a per-user lock, so a
+second copy cannot start while the service runs.
 
 ## What does not work yet
 
@@ -84,7 +85,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.6-m5stack1_arm64.deb
+apt install ./zerocontrol_0.7-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
@@ -98,6 +99,7 @@ To run it by hand:
 ```sh
 zerocontrol --verbose          # print every key transition
 zerocontrol --list             # list detected pads and exit
+zerocontrol --status           # show status and key map (the app entry)
 zerocontrol --device /dev/input/event3
 ```
 

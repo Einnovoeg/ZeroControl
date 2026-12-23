@@ -42,11 +42,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-v", "--verbose", action="store_true", help="print every key transition"
     )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="show the service state, connected gamepads and key map, then wait for a key",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.status:
+        # The APPLaunch app entry runs this in its terminal page. It only reads
+        # status: no lock, no virtual keyboard, and no change to the running
+        # service.
+        from . import status
+
+        return status.show()
 
     from . import instance
 

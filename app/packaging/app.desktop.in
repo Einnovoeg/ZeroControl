@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name={{APP_NAME}}
+Exec={{APP_EXEC}} --status
+Terminal={{APP_TERMINAL}}
+Sysplause={{APP_SYSPLAUSE}}
+Icon={{APP_ICON}}
