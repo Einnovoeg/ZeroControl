@@ -4,11 +4,40 @@ Use a USB or Bluetooth gamepad as a keyboard on the M5Stack Cardputer Zero.
 
 ZeroControl reads a controller and presses keyboard keys for you. It runs as a
 small background service, so it keeps working after a reboot and picks up a
-controller you connect later.
+controller you connect later. The ZeroControl icon opens a settings screen
+where you can change what every button does and tune the controls.
 
-![Key mapping](screenshots/mapping.png)
+![ZeroControl settings screen](screenshots/settings.png)
 
-## Key map
+## Settings screen
+
+Open the ZeroControl app in APPLaunch. It runs in the terminal page and shows
+the service state, the connected gamepad and the current settings.
+
+- `Up` / `Down`: move through the list.
+- `Left` / `Right`: change the selected control or value. `Enter` also moves a
+  control to its next key.
+- `Enter`: open a section.
+- `Esc` or `Backspace` (the gamepad's B and X by default): go back, or close the
+  screen from the main menu.
+
+What you can change:
+
+- **Controls**: 16 pad controls (A, B, X, Y, LB, RB, Select, Start, D-pad
+  up/down/left/right and left stick up/down/left/right). Each one maps to one
+  of these keys: `KEY_ENTER`, `KEY_ESC`, `KEY_BACK`, `KEY_BACKSPACE`, `KEY_TAB`,
+  `KEY_MENU`, `KEY_SPACE`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`,
+  `KEY_PAGE_UP`, `KEY_PAGE_DOWN`, `KEY_HOME`, `KEY_END`, `KEY_DELETE`.
+- **Options**: stick dead zone, repeat delay, repeat interval, hold-to-repeat
+  on/off, and left stick on/off.
+- **Reset defaults**: put every control and option back to the table below.
+
+Each change is saved at once to `~/.config/zerocontrol/config.json`. The
+running service reloads the file within two seconds, so changes apply without
+a restart and keys held when you change a control are released first. You can
+also edit the file by hand; `ZEROCONTROL_CONFIG` selects a different path.
+
+## Default key map
 
 | Pad input | Keyboard key |
 | --- | --- |
@@ -24,9 +53,9 @@ controller you connect later.
 | L1 / LB | `KEY_PAGE_UP` |
 | R1 / RB | `KEY_PAGE_DOWN` |
 
-- Hold a direction and it repeats.
+- Hold a direction key and it repeats; the delay and rate are settings.
 - Dead zones follow the range each pad reports, so pads with short or off-centre
-  sticks still register.
+  sticks still register. The dead zone is a setting.
 - A controller connected after start is picked up without a restart.
 - A key still held when you disconnect the pad is released, so no key sticks.
 - Pads that label their face buttons by console letter (`BTN_A`, `BTN_B`,
@@ -50,10 +79,9 @@ stops, it removes the drop-in and the link and restarts APPLaunch on the
 built-in keypad again.
 
 ZeroControl has no window of its own. The ZeroControl icon in APPLaunch opens
-a small text screen with the service state, the connected gamepad, and the key
-map. Press any key to go back to the launcher. That screen never changes the
-service or the keyboard link. The daemon also takes a per-user lock, so a
-second copy cannot start while the service runs.
+the settings screen described above. The screen never changes the service or
+the keyboard link, and it does not start a second daemon. The daemon also takes
+a per-user lock, so a second copy cannot start while the service runs.
 
 ## What does not work yet
 
@@ -61,8 +89,13 @@ second copy cannot start while the service runs.
   `LV_LINUX_KEYBOARD_DEVICE` setting. If a future APPLaunch changes that,
   ZeroControl falls back to a plain virtual keyboard and the launcher will
   ignore it.
-- There is no config file or on-device menu. The key map is the table in
-  `zerocontrol/core.py`.
+- There is one key map for everything. Per-app profiles, macros and button
+  combinations are not there yet, and a control can only send a key from the
+  fixed list above.
+- The Bluetooth Xbox Wireless Controller turns itself off after about 15
+  minutes with no button presses. That timer is in the controller firmware;
+  Linux and ZeroControl cannot change it. Press the Xbox button to turn the
+  controller on again; ZeroControl picks it up without a restart.
 - The Xbox Wireless Controller was tested over Bluetooth on the Cardputer
   Zero: the d-pad sent the arrow keys, and Select and Back worked. The face
   and shoulder buttons were not checked by hand on Bluetooth yet.
@@ -74,7 +107,7 @@ Useful reports:
 
 - Your pad model, and whether it is on USB or Bluetooth.
 - The output of `zerocontrol --list`.
-- Which keys you expected each button to send.
+- Which keys you expected each button to send, or which settings you want.
 
 Open an issue with that, or send a pull request with the fix.
 
@@ -85,7 +118,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.7-m5stack1_arm64.deb
+apt install ./zerocontrol_1.0-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
@@ -99,7 +132,7 @@ To run it by hand:
 ```sh
 zerocontrol --verbose          # print every key transition
 zerocontrol --list             # list detected pads and exit
-zerocontrol --status           # show status and key map (the app entry)
+zerocontrol --status           # settings screen in a terminal, else status
 zerocontrol --device /dev/input/event3
 ```
 
@@ -116,14 +149,8 @@ checkout and build the `app` directory:
 AppBuilder/scripts/pack-deb.sh app --output-dir dist
 ```
 
-CI does the same on an arm64 Linux runner: `.github/workflows/build.yml` runs
-the tests on Linux and uploads the `.deb` as an artifact.
-
-To run the tests locally:
-
-```sh
-python3 -m unittest discover -s tests
-```
+CI does the same on an arm64 Linux runner: `.github/workflows/build.yml` runs a
+Python compile check on Linux and uploads the `.deb` as an artifact.
 
 ## Dependencies
 
@@ -138,7 +165,8 @@ MIT. See [LICENSE](LICENSE).
 The build fetches `scripts/pack-deb.sh` from
 [CardputerZero/AppBuilder](https://github.com/CardputerZero/AppBuilder) at a
 pinned commit. That project is the work of the Cardputer Zero team, and its
-files keep their own licence.
+files keep their own licence. `python3-evdev` is a runtime dependency and keeps
+its own licence.
 
 ## Support
 

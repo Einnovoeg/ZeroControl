@@ -1,14 +1,13 @@
-"""On-device status screen for the ZeroControl app entry.
+"""Status helpers and app entry for ZeroControl.
 
 ZeroControl is a background service and has no graphical window. Its APPLaunch
 desktop entry runs ``zerocontrol --status`` inside APPLaunch's built-in terminal
-page (``Terminal=true``). This screen shows whether the service is running,
-which gamepad is connected, and the default key map. It never starts the
-daemon and never touches the launcher link or gamepad devices.
+page (``Terminal=true``). In a terminal that opens the interactive settings
+screen; without a terminal it prints a short status snapshot and exits. It
+never starts the daemon and never touches the launcher link or gamepad devices.
 
 The APPLaunch terminal page is 45 columns by 10 rows (7x15 px glyphs in a
-320x150 px area), so every line below stays short enough to fit without
-wrapping or scrolling.
+320x150 px area), so every line stays short enough to fit without wrapping.
 """
 from __future__ import annotations
 
@@ -57,42 +56,45 @@ def gamepad_names() -> list[str] | None:
     return names
 
 
-def status_lines(service: str, pads: list[str] | None) -> list[str]:
-    """Lines for the status screen, sized to fit APPLaunch's terminal."""
+def pad_text(pads: list[str] | None, max_width: int | None = None) -> str:
+    """Show connected pads in one short piece of text."""
     if pads is None:
-        pad_text = "unknown"
+        text = "unknown"
     elif not pads:
-        pad_text = "none connected"
+        text = "none"
     else:
-        pad_text = ", ".join(pads)
-    if len(pad_text) > MAX_COLUMNS - 5:
-        pad_text = pad_text[: MAX_COLUMNS - 8] + "..."
+        text = ", ".join(pads)
+    if max_width is not None and len(text) > max_width:
+        text = text[: max(0, max_width - 3)] + "..."
+    return text
+
+
+def status_lines(service: str, pads: list[str] | None) -> list[str]:
+    """Lines for the non-interactive status snapshot."""
     return [
         "ZeroControl",
         f"Service: {service}",
-        f"Pad: {pad_text}",
-        "",
-        "dpad/stick: arrows  A/START: Enter",
-        "B: Esc  X: Backspace  Y: Menu",
-        "SELECT: Back  LB/RB: PgUp/PgDn",
-        "",
-        "Press any key to close",
+        f"Pad: {pad_text(pads, MAX_COLUMNS - 5)}",
+        "Open the app in APPLaunch to change settings.",
     ]
 
 
+def _is_terminal(stream) -> bool:
+    try:
+        return bool(stream.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def show(out=None, wait: bool | None = None) -> int:
-    """Print the status screen; in a terminal, wait for one key press."""
+    """Open the settings screen in a terminal, else print the status snapshot."""
     out = sys.stdout if out is None else out
+    if wait is None:
+        wait = _is_terminal(sys.stdin) and _is_terminal(out)
+    if wait:
+        from . import settings
+
+        return settings.run(out=out)
     for line in status_lines(service_state(), gamepad_names()):
         print(line, file=out, flush=True)
-    if wait is None:
-        try:
-            wait = sys.stdin.isatty()
-        except (AttributeError, OSError, ValueError):
-            wait = False
-    if wait:
-        try:
-            sys.stdin.read(1)
-        except (OSError, KeyboardInterrupt, ValueError):
-            pass
     return 0

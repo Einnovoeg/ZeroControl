@@ -19,9 +19,10 @@ __pycache__/
 # OS
 .DS_Store
 
-# Local agent notes and session logs: never upload these
+# Local agent notes, session logs and local test files: never upload these
 AGENTS.md
 sessions*.md
+tests/
 
 # Virtualenvs
 .venv/

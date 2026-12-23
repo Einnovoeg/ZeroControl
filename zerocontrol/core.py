@@ -4,6 +4,8 @@ from __future__ import annotations
 import time
 from collections import namedtuple
 
+from .config import Config, DEFAULT_CONTROLS, KEY_CHOICES
+
 KeyTransition = namedtuple("KeyTransition", ["key", "pressed"])
 
 # Controller button and axis constants
@@ -38,21 +40,43 @@ KEY_BACKSPACE = "KEY_BACKSPACE"
 KEY_PAGE_UP = "KEY_PAGE_UP"
 KEY_PAGE_DOWN = "KEY_PAGE_DOWN"
 KEY_MENU = "KEY_MENU"
+KEY_TAB = "KEY_TAB"
+KEY_SPACE = "KEY_SPACE"
+KEY_HOME = "KEY_HOME"
+KEY_END = "KEY_END"
+KEY_DELETE = "KEY_DELETE"
 
-#: Pad button -> keyboard key.
+#: Pad button -> logical control in the settings file.
+BUTTON_CONTROLS = {
+    BTN_SOUTH: "a",
+    BTN_EAST: "b",
+    BTN_NORTH: "x",
+    BTN_WEST: "y",
+    BTN_TL: "lb",
+    BTN_TR: "rb",
+    BTN_SELECT: "select",
+    BTN_START: "start",
+    BTN_DPAD_UP: "dpad_up",
+    BTN_DPAD_DOWN: "dpad_down",
+    BTN_DPAD_LEFT: "dpad_left",
+    BTN_DPAD_RIGHT: "dpad_right",
+}
+
+#: Axis direction -> logical control in the settings file.
+AXIS_CONTROLS = {
+    (ABS_X, 1): "stick_right",
+    (ABS_X, -1): "stick_left",
+    (ABS_Y, 1): "stick_down",
+    (ABS_Y, -1): "stick_up",
+    (ABS_HAT0X, 1): "dpad_right",
+    (ABS_HAT0X, -1): "dpad_left",
+    (ABS_HAT0Y, 1): "dpad_down",
+    (ABS_HAT0Y, -1): "dpad_up",
+}
+
+#: Default pad button -> keyboard key.
 BUTTON_KEYS = {
-    BTN_SOUTH: KEY_ENTER,
-    BTN_EAST: KEY_ESC,
-    BTN_NORTH: KEY_BACKSPACE,
-    BTN_WEST: KEY_MENU,
-    BTN_START: KEY_ENTER,
-    BTN_SELECT: KEY_BACK,
-    BTN_TL: KEY_PAGE_UP,
-    BTN_TR: KEY_PAGE_DOWN,
-    BTN_DPAD_UP: KEY_UP,
-    BTN_DPAD_DOWN: KEY_DOWN,
-    BTN_DPAD_LEFT: KEY_LEFT,
-    BTN_DPAD_RIGHT: KEY_RIGHT,
+    button: DEFAULT_CONTROLS[control] for button, control in BUTTON_CONTROLS.items()
 }
 
 #: Keys that repeat while the button or direction stays held.
@@ -61,16 +85,10 @@ REPEATING_KEYS = frozenset({KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT})
 #: Axes that steer: the left stick and a d-pad reported as a hat switch.
 STEERING_AXES = (ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y)
 
-#: Axis direction -> keyboard key. evdev reports "up" as negative ABS_Y.
+#: Default axis direction -> keyboard key. evdev reports "up" as negative ABS_Y.
 AXIS_DIRECTION_KEYS = {
-    (ABS_X, 1): KEY_RIGHT,
-    (ABS_X, -1): KEY_LEFT,
-    (ABS_Y, 1): KEY_DOWN,
-    (ABS_Y, -1): KEY_UP,
-    (ABS_HAT0X, 1): KEY_RIGHT,
-    (ABS_HAT0X, -1): KEY_LEFT,
-    (ABS_HAT0Y, 1): KEY_DOWN,
-    (ABS_HAT0Y, -1): KEY_UP,
+    direction: DEFAULT_CONTROLS[control]
+    for direction, control in AXIS_CONTROLS.items()
 }
 
 
@@ -82,14 +100,14 @@ class ControllerInputMapper:
     DEFAULT_DEAD_ZONE = 0.30
     DEFAULT_PRESS_THRESHOLD = 0.55
     DEFAULT_RELEASE_THRESHOLD = 0.30
+    #: How far past the release threshold the press threshold sits.
+    HYSTERESIS = 0.25
 
     # Hold-to-repeat: wait this long, then repeat this often.
     DEFAULT_REPEAT_DELAY = 0.40
     DEFAULT_REPEAT_INTERVAL = 0.12
 
-    def __init__(self):
-        self.repeat_delay = self.DEFAULT_REPEAT_DELAY
-        self.repeat_interval = self.DEFAULT_REPEAT_INTERVAL
+    def __init__(self, config: Config | None = None):
         # Keys held down by buttons, one set per device.
         self.held_keys: dict[str, set[str]] = {}
         # Keys held down by axes, one set per device.
@@ -98,6 +116,40 @@ class ControllerInputMapper:
         self.axis_state: dict[str, dict[str, int]] = {}
         # Repeat schedule: device_id -> {key: monotonic time of next press}
         self._repeat_due: dict[str, dict[str, float]] = {}
+        self._install_config(config or Config())
+
+    # ------------------------------------------------------------------
+    # Settings
+    # ------------------------------------------------------------------
+
+    def _install_config(self, config: Config) -> None:
+        controls = dict(DEFAULT_CONTROLS)
+        for key, value in getattr(config, "controls", {}).items():
+            if key in DEFAULT_CONTROLS and value in KEY_CHOICES:
+                controls[key] = value
+        self.button_keys = {
+            button: controls[control]
+            for button, control in BUTTON_CONTROLS.items()
+        }
+        self.axis_direction_keys = {
+            direction: controls[control]
+            for direction, control in AXIS_CONTROLS.items()
+        }
+        self.dead_zone = float(config.dead_zone)
+        self.repeat_delay = float(config.repeat_delay)
+        self.repeat_interval = float(config.repeat_interval)
+        self.repeat_enabled = bool(config.repeat)
+        self.stick_enabled = bool(config.stick)
+
+    def apply_config(self, config: Config) -> list[KeyTransition]:
+        """Switch to *config* and release keys held under the old mapping.
+
+        The returned transitions release any held key before the new map is
+        used, so a key cannot stay down when its control is remapped.
+        """
+        released = self.release_all()
+        self._install_config(config)
+        return released
 
     # ------------------------------------------------------------------
     # Button events
@@ -108,14 +160,14 @@ class ControllerInputMapper:
     ) -> list[KeyTransition]:
         """Handle a button press or release. *value* is 1 for press, 0 for release."""
         held = self.held_keys.setdefault(device, set())
-        mapped = BUTTON_KEYS.get(key)
+        mapped = self.button_keys.get(key)
         if mapped is None or value not in (0, 1):
             return []
         now = time.monotonic() if now is None else now
 
         if value == 1:
             held.add(mapped)
-            if mapped in REPEATING_KEYS:
+            if self.repeat_enabled and mapped in REPEATING_KEYS:
                 self._repeat_due.setdefault(device, {})[mapped] = now + self.repeat_delay
             return [KeyTransition(mapped, True)]
 
@@ -144,22 +196,25 @@ class ControllerInputMapper:
         deflection is ±1.0. Thresholds are fractions of that deflection, so a
         pad with narrow or off-centre axes behaves like any other.
 
-        A direction presses once the deflection reaches ``press_threshold`` and
-        releases below ``release_threshold``. The gap is the hysteresis that
-        stops a stick resting near the threshold from chattering. Held
-        directions repeat through :meth:`repeats`.
+        A direction presses once the deflection reaches the press threshold and
+        releases below the dead zone. The gap is the hysteresis that stops a
+        stick resting near the threshold from chattering. Held direction keys
+        repeat through :meth:`repeats`.
         """
         if axis not in STEERING_AXES:
+            return []
+        if axis in (ABS_X, ABS_Y) and not self.stick_enabled:
+            deflection = 0.0
+        else:
+            deflection = self._deflection(value, min_val, max_val)
+        if deflection is None:
             return []
         held_axis = self.held_axis_keys.setdefault(device, set())
         state = self.axis_state.setdefault(device, {})
         repeats = self._repeat_due.setdefault(device, {})
 
-        deflection = self._deflection(value, min_val, max_val)
-        if deflection is None:
-            return []
-
-        press, release = self.DEFAULT_PRESS_THRESHOLD, self.DEFAULT_RELEASE_THRESHOLD
+        press = min(0.95, self.dead_zone + self.HYSTERESIS)
+        release = self.dead_zone
         now = time.monotonic() if now is None else now
         current = state.get(axis)
         if deflection >= press:
@@ -172,9 +227,10 @@ class ControllerInputMapper:
             state.pop(axis, None)
 
         # Two axes can press the same key (stick right and hat right are both
-        # KEY_RIGHT), so the held keys are the union over all axes.
+        # KEY_RIGHT, or a user can map them to the same key), so the held keys
+        # are the union over all axes.
         wanted = {
-            AXIS_DIRECTION_KEYS[(held, sign)]
+            self.axis_direction_keys[(held, sign)]
             for held, sign in state.items()
             if held in STEERING_AXES
         }
@@ -186,7 +242,8 @@ class ControllerInputMapper:
             transitions.append(KeyTransition(key, False))
         for key in sorted(wanted - held_axis):
             held_axis.add(key)
-            repeats[key] = now + self.repeat_delay
+            if self.repeat_enabled and key in REPEATING_KEYS:
+                repeats[key] = now + self.repeat_delay
             transitions.append(KeyTransition(key, True))
         return transitions
 
@@ -205,6 +262,8 @@ class ControllerInputMapper:
 
     def repeats(self, now: float | None = None) -> list[KeyTransition]:
         """Presses for direction keys held long enough to repeat."""
+        if not self.repeat_enabled:
+            return []
         now = time.monotonic() if now is None else now
         transitions: list[KeyTransition] = []
         for due in self._repeat_due.values():
@@ -217,6 +276,8 @@ class ControllerInputMapper:
 
     def next_repeat_in(self, now: float | None = None) -> float | None:
         """Seconds until the next repeat is due, or None when nothing repeats."""
+        if not self.repeat_enabled:
+            return None
         now = time.monotonic() if now is None else now
         due = [at for schedule in self._repeat_due.values() for at in schedule.values()]
         if not due:
@@ -224,8 +285,21 @@ class ControllerInputMapper:
         return max(0.0, min(due) - now)
 
     # ------------------------------------------------------------------
-    # Disconnect
+    # Disconnect and config reload
     # ------------------------------------------------------------------
+
+    def release_all(self) -> list[KeyTransition]:
+        """Release every key held for every device."""
+        devices = (
+            set(self.held_keys)
+            | set(self.held_axis_keys)
+            | set(self.axis_state)
+            | set(self._repeat_due)
+        )
+        transitions: list[KeyTransition] = []
+        for device in sorted(devices):
+            transitions.extend(self.release_device(device))
+        return transitions
 
     def release_device(self, device: str) -> list[KeyTransition]:
         """Release every key held for *device* (e.g. when the pad disconnects)."""

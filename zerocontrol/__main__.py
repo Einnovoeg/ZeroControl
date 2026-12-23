@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--status",
         action="store_true",
-        help="show the service state, connected gamepads and key map, then wait for a key",
+        help="open the settings screen (prints the status when not in a terminal)",
     )
     return parser
 
@@ -142,11 +142,24 @@ def _run(args) -> int:
     if args.verbose:
         output = _LoggingOutput(output)
 
+    from .config import ConfigStore
+
+    config_store = ConfigStore()
+    mapper = ControllerInputMapper(config_store.load())
+
+    def _reload_config() -> None:
+        fresh = config_store.load_if_changed()
+        if fresh is None:
+            return
+        for transition in mapper.apply_config(fresh):
+            output.emit(transition.key, transition.pressed)
+
     daemon = ZeroControlDaemon(
-        mapper=ControllerInputMapper(),
+        mapper=mapper,
         output=output,
         discovery=functools.partial(backend.discover_gamepads, args.device),
         rescan_interval=RESCAN_INTERVAL,
+        reload=_reload_config,
     )
     for device in devices:
         daemon.add(device)

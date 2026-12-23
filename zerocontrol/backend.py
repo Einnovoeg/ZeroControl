@@ -50,6 +50,11 @@ KEY_NAMES = (
     "KEY_PAGE_UP",
     "KEY_PAGE_DOWN",
     "KEY_MENU",
+    "KEY_TAB",
+    "KEY_SPACE",
+    "KEY_HOME",
+    "KEY_END",
+    "KEY_DELETE",
 )
 
 # python-evdev spells these two Linux names without the second underscore.

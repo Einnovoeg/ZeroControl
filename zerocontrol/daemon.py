@@ -26,9 +26,11 @@ class ZeroControlDaemon:
         output=None,
         discovery=None,
         rescan_interval: float | None = None,
+        reload=None,
     ):
         self.mapper = mapper or ControllerInputMapper()
         self.output = output
+        self._reload = reload
         self._selector = selectors.DefaultSelector()
         self._discovery = discovery
         self.rescan_interval = rescan_interval
@@ -128,6 +130,11 @@ class ZeroControlDaemon:
         is opened again when it reappears, and a device that is already open
         is never registered twice.
         """
+        if self._reload is not None:
+            try:
+                self._reload()
+            except (OSError, ValueError):
+                pass
         if self._discovery is None:
             return
         self._next_rescan = time.monotonic() + (self.rescan_interval or 0.0)

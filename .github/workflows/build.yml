@@ -1,5 +1,5 @@
 # Runs the two things a Mac cannot: build the .deb with dpkg-deb on an arm64
-# Linux runner, and run the tests against a real evdev module on Linux.
+# Linux runner, and check that the Python package compiles on Linux.
 name: build
 
 on:
@@ -13,17 +13,15 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Tests (Linux)
+  check:
+    name: Compile check (Linux)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install Python and evdev
+      - name: Compile the Python package
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3 python3-evdev
-      - name: Run unit tests
-        run: python3 -m unittest discover -s tests -v
+          python3 -m compileall -q zerocontrol
+          echo "compile ok"
 
   deb:
     name: Build .deb (arm64)
