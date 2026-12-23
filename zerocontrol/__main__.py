@@ -5,6 +5,7 @@ import argparse
 import functools
 import signal
 import sys
+import threading
 
 from .core import ControllerInputMapper
 
@@ -47,8 +48,54 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    from . import instance
+
+    # Only one daemon may own the gamepads and the launcher's virtual keyboard.
+    # A second start (for example the ZeroControl app entry in APPLaunch) exits
+    # before it touches any device, link or service.
+    lock = None
+    if not args.list:
+        lock = instance.InstanceLock()
+        try:
+            if not lock.acquire():
+                print(
+                    "zerocontrol: already running (systemctl status zerocontrol)",
+                    file=sys.stderr,
+                )
+                return 0
+        except OSError as exc:
+            print(
+                f"zerocontrol: cannot use lock file ({exc}); continuing without it",
+                file=sys.stderr,
+            )
+            lock = None
+
+    try:
+        return _run(args)
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+def _run(args) -> int:
     from . import backend, launcher
     from .daemon import RESCAN_INTERVAL, ZeroControlDaemon
+
+    # Stop signals only set flags. Raising here could interrupt cleanup and
+    # skip the launcher restore, which is exactly how APPLaunch can be left
+    # pointing at a dead keyboard.
+    stop = threading.Event()
+    daemon = None
+
+    def _stop(*_args):
+        stop.set()
+        if daemon is not None:
+            daemon.stop()
+
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            signal.signal(sig, _stop)
 
     try:
         devices = backend.discover_gamepads(args.device)
@@ -91,17 +138,16 @@ def main(argv: list[str] | None = None) -> int:
     for device in devices:
         daemon.add(device)
 
-    def _stop(*_args):
-        raise KeyboardInterrupt
-
-    signal.signal(signal.SIGTERM, _stop)
     try:
-        daemon.run()
+        if not stop.is_set():
+            daemon.run()
     except KeyboardInterrupt:
         pass
     finally:
-        daemon.close()
-        output.close()
+        try:
+            daemon.close()
+        finally:
+            output.close()
 
     return 0
 

@@ -18,17 +18,13 @@ install -d -m 0755 \
 cp -R "$APP_SRC/zerocontrol" "$STAGE$APP_INSTALL_DIR/zerocontrol"
 find "$STAGE$APP_INSTALL_DIR" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-# Entry point for the launcher and for the service. With no arguments it runs
-# the mapper. If the user starts it while the service already owns the
-# gamepads, it says so instead of adding a second mapper and a second virtual
-# keyboard. INVOCATION_ID is set by systemd, so a start by the service itself
-# always gets past this check.
+# Entry point for the launcher and for the service. Both run the same command.
+# The daemon takes a per-user lock and exits at once if the service already
+# owns the gamepads and virtual keyboard, so opening the app entry in APPLaunch
+# cannot start a second daemon. Do not use INVOCATION_ID for this check:
+# APPLaunch is a systemd service, so its children inherit INVOCATION_ID too.
 cat > "$STAGE$INSTALL_PREFIX/bin/$PKG_NAME" <<EOF
 #!/bin/sh
-if [ \$# -eq 0 ] && [ -z "\${INVOCATION_ID:-}" ] && systemctl is-active --quiet $PKG_NAME.service 2>/dev/null; then
-    echo "$PKG_NAME: already running (systemctl status $PKG_NAME)"
-    exit 0
-fi
 exec env PYTHONPATH="$APP_INSTALL_DIR" python3 -m zerocontrol "\$@"
 EOF
 chmod 0755 "$STAGE$INSTALL_PREFIX/bin/$PKG_NAME"

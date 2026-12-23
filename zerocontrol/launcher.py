@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import glob
 import os
+import select
 import subprocess
 import sys
 import threading
@@ -261,13 +262,16 @@ class LauncherKeyboard:
         try:
             link_keyboard(node, link=self._link)
             write_dropin(link=self._link, path=self._dropin)
-        except OSError:
+        except BaseException:
+            # Also clean up on an interrupt, so no half-written link can make
+            # APPLaunch open a node that is about to disappear.
             self._device.close()
             self._device = None
-            try:
-                os.unlink(self._link)
-            except OSError:
-                pass
+            for path in (self._link, self._dropin):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
             raise
         self._active = True
 
@@ -283,7 +287,13 @@ class LauncherKeyboard:
         ).start()
 
     def _forward(self) -> None:
-        """Copy built-in keypad events into the virtual keyboard."""
+        """Copy built-in keypad events into the virtual keyboard.
+
+        ``select`` wakes at least every 0.25 s to check the stop flag, so
+        ``close`` can end this thread and release the keypad grab before the
+        launcher restarts on the built-in keypad. ``read_loop`` blocked until
+        the next key arrived and held the grab through shutdown.
+        """
         evdev = _evdev()
         ecodes = evdev.ecodes
         try:
@@ -295,24 +305,33 @@ class LauncherKeyboard:
         except OSError:
             pass  # forward anyway; another reader may have the grab
         try:
-            for event in device.read_loop():
-                if self._stop.is_set():
+            while not self._stop.is_set():
+                try:
+                    ready, _, _ = select.select([device.fd], [], [], 0.25)
+                except (OSError, ValueError):
                     break
-                if event.type == ecodes.EV_SYN:
-                    if event.code == ecodes.SYN_REPORT:
-                        with self._write_lock:
-                            if self._device is not None:
-                                self._device.syn()
+                if not ready:
                     continue
-                if event.type in (ecodes.EV_KEY, ecodes.EV_LED, ecodes.EV_REP):
-                    try:
-                        with self._write_lock:
-                            if self._device is not None:
-                                self._device.write_event(event)
-                    except OSError:
-                        pass
-        except OSError:
-            pass
+                try:
+                    events = list(device.read())
+                except OSError:
+                    break
+                for event in events:
+                    if self._stop.is_set():
+                        break
+                    if event.type == ecodes.EV_SYN:
+                        if event.code == ecodes.SYN_REPORT:
+                            with self._write_lock:
+                                if self._device is not None:
+                                    self._device.syn()
+                        continue
+                    if event.type in (ecodes.EV_KEY, ecodes.EV_LED, ecodes.EV_REP):
+                        try:
+                            with self._write_lock:
+                                if self._device is not None:
+                                    self._device.write_event(event)
+                        except OSError:
+                            pass
         finally:
             try:
                 device.ungrab()
@@ -343,19 +362,37 @@ class LauncherKeyboard:
             self._device.syn()
 
     def close(self) -> None:
-        """Stop forwarding, restore APPLaunch, and remove the virtual keyboard."""
+        """Stop forwarding, restore APPLaunch, and remove the virtual keyboard.
+
+        The restore runs even if the thread join is interrupted: leaving the
+        link or drop-in behind makes APPLaunch open a dead event node on its
+        next start and stops both the keyboard and the gamepad from working.
+        """
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
+            try:
+                self._thread.join(timeout=1.5)
+            except KeyboardInterrupt:
+                pass
             self._thread = None
-        if self._active:
-            # Remove the drop-in before the event node goes away, so the
-            # launcher restarts onto the built-in keypad, not a dead node.
-            restore(self._link, self._dropin, restart=self._restart)
-            self._active = False
-        if self._device is not None:
-            self._device.close()
-            self._device = None
+        try:
+            if self._active:
+                # Remove the drop-in before the event node goes away, so the
+                # launcher restarts onto the built-in keypad, not a dead node.
+                while True:
+                    try:
+                        restore(self._link, self._dropin, restart=self._restart)
+                        break
+                    except KeyboardInterrupt:
+                        continue
+                self._active = False
+        finally:
+            if self._device is not None:
+                try:
+                    self._device.close()
+                except OSError:
+                    pass
+                self._device = None
 
 
 def open_keyboard():
@@ -370,6 +407,11 @@ def open_keyboard():
     try:
         return LauncherKeyboard()
     except (OSError, backend.BackendUnavailable) as exc:
+        # A crashed earlier run can leave a link and drop-in pointing APPLaunch
+        # at a dead keyboard. Put the launcher back on the built-in keypad
+        # before falling back to a plain virtual keyboard.
+        if os.path.lexists(LINK) or os.path.exists(DROPIN):
+            restore()
         print(
             f"zerocontrol: cannot link APPLaunch to the virtual keyboard ({exc}); "
             "using a plain virtual keyboard",

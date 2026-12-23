@@ -49,6 +49,11 @@ drop-in are in the user's home, so no root permission is needed. When ZeroContro
 stops, it removes the drop-in and the link and restarts APPLaunch on the
 built-in keypad again.
 
+The service and the ZeroControl app entry run the same command. The daemon
+takes a per-user lock, so opening the app entry while the service runs only
+prints `already running` and returns to the launcher. A second copy never
+starts and never replaces the link.
+
 ## What does not work yet
 
 - The launcher link uses APPLaunch's user service and the
@@ -57,8 +62,9 @@ built-in keypad again.
   ignore it.
 - There is no config file or on-device menu. The key map is the table in
   `zerocontrol/core.py`.
-- Bluetooth pads are not verified. The code path is the same evdev path as
-  USB, but nobody has reported a Bluetooth test yet.
+- The Xbox Wireless Controller was tested over Bluetooth on the Cardputer
+  Zero: the d-pad sent the arrow keys, and Select and Back worked. The face
+  and shoulder buttons were not checked by hand on Bluetooth yet.
 
 ## Please help
 
@@ -78,7 +84,7 @@ Python 3.13) and for the APPLaunch store:
 
 ```sh
 # from the store, or from a .deb built by CI
-apt install ./zerocontrol_0.5-m5stack1_arm64.deb
+apt install ./zerocontrol_0.6-m5stack1_arm64.deb
 ```
 
 The package installs a systemd service (`zerocontrol.service`), a udev rule that
