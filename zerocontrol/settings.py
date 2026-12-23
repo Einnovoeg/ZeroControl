@@ -1,6 +1,13 @@
 """Interactive settings screen inside APPLaunch's terminal page.
 
-The screen renders 9 lines of at most 45 characters. Up/Down moves, Left/Right
+The screen is a small 45-column, 9-row terminal UI. It looks like a compact
+gamepad control panel: a framed header, a status LED for the service, a pad
+line, coloured button icons for every control, a selection marker, and block
+gauges for the numeric options.
+
+Key handling stays separate from drawing. ``SettingsState`` is the model and
+returns both plain lines (for tests and non-terminal output) and styled lines
+(ANSI SGR colours for the interactive screen). Up/Down moves, Left/Right
 changes a value, Enter opens a section or moves forward, and Esc/Backspace goes
 back. Every change is saved at once to the config file; the running daemon
 reloads it within its next rescan.
@@ -8,6 +15,7 @@ reloads it within its next rescan.
 from __future__ import annotations
 
 import os
+import re
 import select
 import signal
 import sys
@@ -31,7 +39,7 @@ from .config import (
 )
 from .status import MAX_COLUMNS, gamepad_names, pad_text, service_state
 
-#: Rows of the list that fit between the title block and the hint line.
+#: Rows of the list that fit between the header and the hint line.
 ITEMS_SHOWN = 5
 MAIN_ITEMS = ("Controls", "Options", "Reset defaults", "Exit")
 OPTION_ROWS = (
@@ -42,6 +50,167 @@ OPTION_ROWS = (
     ("stick", "Left stick"),
 )
 LABEL_WIDTH = 16
+
+#: Width inside the two side borders of the frame.
+INNER_WIDTH = MAX_COLUMNS - 4
+#: Width of the text area between ``│ `` and `` │``.
+CONTENT_WIDTH = MAX_COLUMNS - 4
+APP_VERSION = "1.0"
+
+# ---------------------------------------------------------------------------
+# Terminal styling
+# ---------------------------------------------------------------------------
+
+RESET = "\x1b[0m"
+BOLD = "\x1b[1m"
+FRAME = "\x1b[90m"  # bright black / grey border
+GREEN = "\x1b[32m"
+BRIGHT_GREEN = "\x1b[1;32m"
+RED = "\x1b[31m"
+BRIGHT_RED = "\x1b[1;31m"
+YELLOW = "\x1b[33m"
+BRIGHT_YELLOW = "\x1b[1;33m"
+BLUE = "\x1b[34m"
+BRIGHT_BLUE = "\x1b[1;34m"
+CYAN = "\x1b[36m"
+BRIGHT_CYAN = "\x1b[1;36m"
+MAGENTA = "\x1b[35m"
+BRIGHT_MAGENTA = "\x1b[1;35m"
+WHITE = "\x1b[37m"
+BRIGHT_WHITE = "\x1b[1;37m"
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    """Remove SGR escape codes so width checks see only visible characters."""
+    return ANSI_RE.sub("", text)
+
+
+def _paint(text: str, style: str = "") -> str:
+    """Wrap *text* in a style, leaving empty or unstyled text unchanged."""
+    if not text or not style:
+        return text
+    return f"{style}{text}{RESET}"
+
+
+def _fit(text: str, width: int, align: str = "left") -> str:
+    """Clip or pad *text* to exactly *width* plain characters."""
+    if len(text) > width:
+        text = text[:width]
+    gap = width - len(text)
+    if gap <= 0:
+        return text
+    if align == "right":
+        return " " * gap + text
+    if align == "center":
+        left = gap // 2
+        return " " * left + text + " " * (gap - left)
+    return text + " " * gap
+
+
+class _Row:
+    """One line built from plain and styled segments side by side."""
+
+    def __init__(self) -> None:
+        self.plain = ""
+        self.styled = ""
+
+    def add(self, text: str, style: str = "") -> "_Row":
+        if not text:
+            return self
+        self.plain += text
+        self.styled += _paint(text, style)
+        return self
+
+    def field(self, text: str, width: int, align: str = "left", style: str = "") -> "_Row":
+        plain = _fit(text, width, align)
+        self.plain += plain
+        self.styled += _paint(plain, style)
+        return self
+
+    def result(self) -> tuple[str, str]:
+        return self.plain, self.styled
+
+
+# ---------------------------------------------------------------------------
+# Friendly display labels and icons
+# ---------------------------------------------------------------------------
+
+#: Friendly key labels with a small symbol where one makes the list easier
+#: to scan. The config file keeps the technical KEY_* names.
+KEY_DISPLAY = {
+    "KEY_ENTER": "⏎ Enter",
+    "KEY_ESC": "⎋ Esc",
+    "KEY_BACK": "◀ Back",
+    "KEY_BACKSPACE": "⌫ Backspace",
+    "KEY_TAB": "Tab",
+    "KEY_MENU": "≡ Menu",
+    "KEY_SPACE": "Space",
+    "KEY_UP": "▲ Up",
+    "KEY_DOWN": "▼ Down",
+    "KEY_LEFT": "◀ Left",
+    "KEY_RIGHT": "▶ Right",
+    "KEY_PAGE_UP": "Page Up",
+    "KEY_PAGE_DOWN": "Page Down",
+    "KEY_HOME": "⌂ Home",
+    "KEY_END": "End",
+    "KEY_DELETE": "Delete",
+}
+
+#: Control -> (icon, colour) for the Controls screen. Face buttons mirror the
+#: Xbox colours, shoulders and triggers get their own badges, and the d-pad
+#: and stick use arrow glyphs so the list reads like a controller.
+CONTROL_ICONS = {
+    "a": ("(A)", BRIGHT_GREEN),
+    "b": ("(B)", BRIGHT_RED),
+    "x": ("(X)", BRIGHT_BLUE),
+    "y": ("(Y)", BRIGHT_YELLOW),
+    "lb": ("[LB]", BRIGHT_CYAN),
+    "rb": ("[RB]", BRIGHT_CYAN),
+    "lt": ("[LT]", BRIGHT_MAGENTA),
+    "rt": ("[RT]", BRIGHT_MAGENTA),
+    "select": ("[≡]", BRIGHT_YELLOW),
+    "start": ("[▶]", BRIGHT_GREEN),
+    "dpad_up": ("▲", BRIGHT_CYAN),
+    "dpad_down": ("▼", BRIGHT_CYAN),
+    "dpad_left": ("◀", BRIGHT_CYAN),
+    "dpad_right": ("▶", BRIGHT_CYAN),
+    "stick_up": ("◉↑", BRIGHT_GREEN),
+    "stick_down": ("◉↓", BRIGHT_GREEN),
+    "stick_left": ("◉←", BRIGHT_GREEN),
+    "stick_right": ("◉→", BRIGHT_GREEN),
+}
+
+#: Main menu -> (icon, colour, short description).
+MAIN_ICONS = {
+    "Controls": ("⊕", BRIGHT_GREEN, "Button map"),
+    "Options": ("≡", BRIGHT_CYAN, "Stick & timing"),
+    "Reset defaults": ("⌂", BRIGHT_YELLOW, "Restore defaults"),
+    "Exit": ("⎋", BRIGHT_RED, "Back to launcher"),
+}
+
+#: Options screen -> (icon, colour).
+OPTION_ICONS = {
+    "dead_zone": ("◎", BRIGHT_CYAN),
+    "repeat_delay": ("◔", BRIGHT_YELLOW),
+    "repeat_interval": ("◕", BRIGHT_YELLOW),
+    "repeat": ("↔", BRIGHT_GREEN),
+    "stick": ("⊕", BRIGHT_GREEN),
+}
+
+#: Option ranges used to draw the block gauges.
+OPTION_RANGES = {
+    "dead_zone": (DEAD_ZONE_MIN, DEAD_ZONE_MAX),
+    "repeat_delay": (REPEAT_DELAY_MIN, REPEAT_DELAY_MAX),
+    "repeat_interval": (REPEAT_INTERVAL_MIN, REPEAT_INTERVAL_MAX),
+}
+
+SERVICE_LABELS = {
+    "running": ("●", "LIVE", BRIGHT_GREEN),
+    "stopped": ("○", "OFF", BRIGHT_RED),
+    "unknown": ("○", "?", FRAME),
+}
 
 
 def _step(value: float, direction: int, step: float, low: float, high: float) -> float:
@@ -221,45 +390,218 @@ class SettingsState:
         if self.view == "main":
             if self.confirm_reset:
                 return "Enter: reset all  Esc: cancel"
-            return "Up/Down move  Enter open  Esc exit"
-        return "Up/Down move  Left/Right change  Esc back"
+            return "▲▼ move  ⏎ open  ⎋ exit"
+        if self.view == "controls":
+            return "▲▼ move  ◀▶ change  ⎋ back"
+        return "▲▼ move  ◀▶ adjust  ⎋ back"
 
-    def lines(self) -> list[str]:
-        """Render the screen as at most 9 lines of at most 45 characters."""
+    # ------------------------------------------------------------------
+    # Rendering
+    # ------------------------------------------------------------------
+
+    def _top_border(self) -> tuple[str, str]:
+        row = _Row()
+        if self.view == "main":
+            left = "╭─ ZeroControl "
+            right = f" v{APP_VERSION} ─╮"
+            row.add("╭─ ", FRAME)
+            row.add("ZeroControl", BRIGHT_GREEN)
+            row.add(" ", FRAME)
+            gap = MAX_COLUMNS - len(left) - len(right)
+            row.add("─" * max(0, gap), FRAME)
+            row.add(" v" + APP_VERSION + " ", FRAME)
+            row.add("─╮", FRAME)
+        else:
+            section = "Controls" if self.view == "controls" else "Options"
+            counter = f"{self.index + 1}/{len(self.items())}"
+            left = f"╭─ ZeroControl  {section} "
+            right = f" {counter} ─╮"
+            row.add("╭─ ", FRAME)
+            row.add("ZeroControl", BRIGHT_GREEN)
+            row.add("  ", FRAME)
+            row.add(section, BRIGHT_CYAN)
+            row.add(" ", FRAME)
+            gap = MAX_COLUMNS - len(left) - len(right)
+            row.add("─" * max(0, gap), FRAME)
+            row.add(" " + counter + " ", BRIGHT_YELLOW)
+            row.add("─╮", FRAME)
+        return row.result()
+
+    def _status_content(self) -> _Row:
+        """The service LED and the connected pad for the second row."""
+        content = _Row()
+        dot, label, style = SERVICE_LABELS.get(
+            self.service, SERVICE_LABELS["unknown"]
+        )
+        content.add(dot, style)
+        content.add(" ")
+        content.add(self.service or "unknown", style)
+        content.add("  ")
+        if self.pads:
+            content.add("◉", BRIGHT_CYAN)
+            content.add(" ")
+            available = CONTENT_WIDTH - len(content.plain)
+            content.add(pad_text(self.pads, available))
+        else:
+            content.add("○", FRAME)
+            content.add(" ")
+            if self.pads is None:
+                content.add("Pad: unknown")
+            else:
+                content.add("No pad - connect a controller")
+        return content
+
+    def _wrap(self, content: _Row) -> tuple[str, str]:
+        """Put *content* between the side borders, padded to the full width.
+
+        Callers keep content at or below CONTENT_WIDTH plain columns; the gap
+        between the content and the right border is filled with blank cells.
+        """
+        row = _Row()
+        row.add("│", FRAME)
+        row.add(" ")
+        row.plain += content.plain
+        row.styled += content.styled
+        gap = INNER_WIDTH - len(content.plain)
+        if gap > 0:
+            row.add(" " * gap)
+        row.add(" ")
+        row.add("│", FRAME)
+        return row.result()
+
+    def _item_row(self, index: int, label: str, selected: bool) -> tuple[str, str]:
+        """A list row with icon, label and right-aligned value."""
+        content = _Row()
+        marker = "▸" if selected else " "
+        content.add(marker, BRIGHT_GREEN if selected else FRAME)
+        content.add(" ")
+
+        if self.view == "controls":
+            icon, icon_style = CONTROL_ICONS[CONTROLS[index][0]]
+            value = KEY_DISPLAY.get(self._item_value(index), self._item_value(index))
+            content.field(icon, 4, "left", icon_style)
+            content.add(" ")
+            content.field(label, LABEL_WIDTH, "left", BRIGHT_GREEN if selected else WHITE)
+            content.add(" ")
+            content.field(value, CONTENT_WIDTH - 1 - 1 - 4 - 1 - LABEL_WIDTH - 1, "right",
+                          BRIGHT_WHITE if selected else WHITE)
+            return self._wrap(content)
+
+        if self.view == "options":
+            row = OPTION_ROWS[index][0]
+            icon, icon_style = OPTION_ICONS[row]
+            content.field(icon, 4, "left", icon_style)
+            content.add(" ")
+            content.field(label, LABEL_WIDTH, "left", BRIGHT_GREEN if selected else WHITE)
+            content.add(" ")
+            value_style = BRIGHT_WHITE if selected else WHITE
+            value_width = CONTENT_WIDTH - 1 - 1 - 4 - 1 - LABEL_WIDTH - 1
+            if row in OPTION_RANGES:
+                low, high = OPTION_RANGES[row]
+                value = self._item_value(index)
+                current = {
+                    "dead_zone": self.config.dead_zone,
+                    "repeat_delay": self.config.repeat_delay,
+                    "repeat_interval": self.config.repeat_interval,
+                }[row]
+                fraction = max(0.0, min(1.0, (current - low) / (high - low)))
+                # Nine cells for the gauge, one gap, then a 7-cell value.
+                gauge_width = value_width - 8
+                filled = int(round(fraction * gauge_width))
+                if current > low and filled == 0:
+                    filled = 1
+                content.add("█" * filled, BRIGHT_CYAN)
+                content.add("░" * (gauge_width - filled), FRAME)
+                content.add(" ")
+                content.field(value, 7, "right", value_style)
+            else:
+                on = bool(self.config.repeat if row == "repeat" else self.config.stick)
+                pill = "[ ON  ]" if on else "[ OFF ]"
+                style = BRIGHT_GREEN if on else FRAME
+                content.field(pill, value_width, "center", style)
+            return self._wrap(content)
+
+        # Main menu: icon, label and a short description.
+        icon, icon_style, description = MAIN_ICONS.get(
+            label, ("•", WHITE, "")
+        )
+        content.field(icon, 4, "left", icon_style)
+        content.add(" ")
+        content.field(label, LABEL_WIDTH, "left", BRIGHT_GREEN if selected else WHITE)
+        remaining = CONTENT_WIDTH - 1 - 1 - 4 - 1 - LABEL_WIDTH - 1
+        content.add(" ")
+        content.field(description, remaining, "left", FRAME)
+        return self._wrap(content)
+
+    def _summary_row(self) -> tuple[str, str] | None:
+        if self.view != "main":
+            return None
+        content = _Row()
+        content.add(" ")
+        content.add(" ")
+        content.field(
+            f"{len(CONTROLS)} controls  ·  dead zone {self.config.dead_zone:.2f}",
+            CONTENT_WIDTH - 2,
+            "left",
+            FRAME,
+        )
+        return self._wrap(content)
+
+    def _hint_row(self) -> tuple[str, str]:
+        content = _Row()
+        hint = self.message or self._hint()
+        if self.message:
+            style = BRIGHT_RED if self.message.startswith("Cannot") else BRIGHT_GREEN
+            content.add(" ✓ ", style)
+            content.add(self.message, style)
+        elif self.confirm_reset:
+            content.add(" ! ", BRIGHT_YELLOW)
+            content.add(hint, BRIGHT_YELLOW)
+        else:
+            content.add(" " + hint, FRAME)
+        return self._wrap(content)
+
+    def _compose(self) -> list[tuple[str, str]]:
+        """Build the screen as (plain, styled) pairs; plain lines are 45 cols."""
+        rows: list[tuple[str, str]] = []
+        rows.append(self._top_border())
+        rows.append(self._wrap(self._status_content()))
+
         items = self.items()
         if self.view == "main":
-            title = "ZeroControl"
+            for index, label in enumerate(items):
+                rows.append(self._item_row(index, label, index == self.index))
+            summary = self._summary_row()
+            if summary is not None:
+                rows.append(summary)
         else:
-            title = f"ZeroControl  {self.view.title()} {self.index + 1}/{len(items)}"
-        service = self.service or "unknown"
-        prefix = f"Svc: {service}  Pad: "
-        pad = pad_text(self.pads, MAX_COLUMNS - len(prefix))
-        lines = [
-            title[:MAX_COLUMNS],
-            (prefix + pad)[:MAX_COLUMNS],
-            "",
-        ]
-
-        start = max(0, min(self.index - ITEMS_SHOWN // 2, len(items) - ITEMS_SHOWN))
-        for offset in range(ITEMS_SHOWN):
-            index = start + offset
-            if index >= len(items):
-                lines.append("")
-                continue
-            marker = "> " if index == self.index else "  "
-            value = self._item_value(index)
-            if value is None:
-                lines.append((marker + items[index])[:MAX_COLUMNS])
-            else:
-                lines.append(
-                    (f"{marker}{items[index]:<{LABEL_WIDTH}}{value}")[:MAX_COLUMNS]
+            start = max(0, min(self.index - ITEMS_SHOWN // 2, len(items) - ITEMS_SHOWN))
+            for offset in range(ITEMS_SHOWN):
+                index = start + offset
+                if index >= len(items):
+                    rows.append(self._wrap(_Row()))
+                    continue
+                rows.append(
+                    self._item_row(index, items[index], index == self.index)
                 )
-        lines.append((self.message or self._hint())[:MAX_COLUMNS])
-        return lines
+        rows.append(self._hint_row())
+        bottom = _Row()
+        bottom.add("╰" + "─" * (MAX_COLUMNS - 2) + "╯", FRAME)
+        rows.append(bottom.result())
+        return rows
+
+    def lines(self) -> list[str]:
+        """Plain 45-column lines (used by tests and non-terminal output)."""
+        return [plain for plain, _styled in self._compose()]
+
+    def styled_lines(self) -> list[str]:
+        """Lines with ANSI colour codes for the interactive terminal screen."""
+        return [styled for _plain, styled in self._compose()]
 
 
 def _draw(out, state: SettingsState) -> None:
-    screen = "\x1b[?25l\x1b[2J\x1b[H" + "\r\n".join(state.lines())
+    screen = "\x1b[?25l\x1b[2J\x1b[H" + "\x1b[0m\r\n".join(state.styled_lines())
+    screen += RESET
     try:
         out.write(screen)
         out.flush()
@@ -367,7 +709,7 @@ def run(store: ConfigStore | None = None, out=None) -> int:
         pass
     finally:
         try:
-            out.write("\x1b[?25h")
+            out.write("\x1b[?25h" + RESET)
             out.flush()
         except (OSError, ValueError):
             pass

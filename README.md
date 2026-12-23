@@ -11,8 +11,10 @@ where you can change what every button does and tune the controls.
 
 ## Settings screen
 
-Open the ZeroControl app in APPLaunch. It runs in the terminal page and shows
-the service state, the connected gamepad and the current settings.
+Open the ZeroControl app in APPLaunch. It runs in the terminal page as a
+framed control panel. It shows a service status LED, the connected gamepad,
+coloured button icons for every control, a selection marker and block gauges
+for the timing options.
 
 - `Up` / `Down`: move through the list.
 - `Left` / `Right`: change the selected control or value. `Enter` also moves a
