@@ -182,5 +182,5 @@ its own licence.
 
 ## Support
 
-If this saved you some typing on a tiny keyboard:
+If this is useful to you please consider:
 [Buy me a coffee](https://buymeacoffee.com/einnovoeg).
