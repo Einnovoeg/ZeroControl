@@ -123,6 +123,40 @@ class DeviceReader:
         self._device = device
         self.path = path
         self._axis_ranges: dict[int, tuple[int, int]] = {}
+        # Map raw trigger axis codes to the canonical ABS_BRAKE (LT) and
+        # ABS_GAS (RT) names the mapper understands.
+        self._trigger_axes = self._detect_trigger_axes()
+
+    def _detect_trigger_axes(self) -> dict[int, str]:
+        """Find the codes this pad uses for LT and RT, if it has triggers.
+
+        Bluetooth Xbox pads (hid-microsoft) report the triggers as
+        ABS_BRAKE/ABS_GAS and put the right stick on ABS_Z/ABS_RZ. Pads on
+        the USB xpad layout are the other way round: right stick on
+        ABS_RX/ABS_RY and triggers on ABS_Z/ABS_RZ. Both layouts are folded
+        onto ABS_BRAKE (LT) and ABS_GAS (RT) here so the mapper sees one form.
+        """
+        evdev = _evdev()
+        try:
+            caps = self._device.capabilities()
+        except OSError:
+            return {}
+        abs_codes = set(caps.get(evdev.ecodes.EV_ABS, ()))
+        names = {
+            _code_name(evdev.ecodes.EV_ABS, code) for code in abs_codes
+        }
+        mapping: dict[int, str] = {}
+        if "ABS_BRAKE" in names:
+            mapping[code_for("ABS_BRAKE")] = "ABS_BRAKE"
+        if "ABS_GAS" in names:
+            mapping[code_for("ABS_GAS")] = "ABS_GAS"
+        if mapping:
+            return mapping
+        has_right_stick = "ABS_RX" in names or "ABS_RY" in names
+        if has_right_stick and "ABS_Z" in names and "ABS_RZ" in names:
+            mapping[code_for("ABS_Z")] = "ABS_BRAKE"
+            mapping[code_for("ABS_RZ")] = "ABS_GAS"
+        return mapping
 
     def _axis_range(self, code: int) -> tuple[int, int]:
         """(min, max) for an ABS code, looked up once per device."""
@@ -146,10 +180,18 @@ class DeviceReader:
         evdev = _evdev()
         events: list[InputEvent] = []
         for event in self._device.read():
-            name = _code_name(event.type, event.code)
             if event.type == evdev.ecodes.EV_KEY:
+                name = _code_name(evdev.ecodes.EV_KEY, event.code)
+                # Pads with analog trigger axes also list BTN_TL2/BTN_TR2 in
+                # their capabilities. Use the axes only, so one physical
+                # trigger does not press the mapped key twice.
+                if self._trigger_axes and name in ("BTN_TL2", "BTN_TR2"):
+                    continue
                 events.append(InputEvent("key", name, event.value))
             elif event.type == evdev.ecodes.EV_ABS:
+                name = self._trigger_axes.get(
+                    event.code, _code_name(evdev.ecodes.EV_ABS, event.code)
+                )
                 low, high = self._axis_range(event.code)
                 events.append(InputEvent("abs", name, event.value, low, high))
         return events

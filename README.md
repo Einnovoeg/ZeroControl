@@ -23,7 +23,7 @@ the service state, the connected gamepad and the current settings.
 
 What you can change:
 
-- **Controls**: 16 pad controls (A, B, X, Y, LB, RB, Select, Start, D-pad
+- **Controls**: 18 pad controls (A, B, X, Y, LB, RB, LT, RT, Select, Start, D-pad
   up/down/left/right and left stick up/down/left/right). Each one maps to one
   of these keys: `KEY_ENTER`, `KEY_ESC`, `KEY_BACK`, `KEY_BACKSPACE`, `KEY_TAB`,
   `KEY_MENU`, `KEY_SPACE`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`,
@@ -34,8 +34,10 @@ What you can change:
 
 Each change is saved at once to `~/.config/zerocontrol/config.json`. The
 running service reloads the file within two seconds, so changes apply without
-a restart and keys held when you change a control are released first. You can
-also edit the file by hand; `ZEROCONTROL_CONFIG` selects a different path.
+a restart and keys held when you change a control are released first. The file
+is in your home directory, so updates and reinstalls of ZeroControl keep your
+settings. You can also edit the file by hand; `ZEROCONTROL_CONFIG` selects a
+different path.
 
 ## Default key map
 
@@ -52,6 +54,8 @@ also edit the file by hand; `ZEROCONTROL_CONFIG` selects a different path.
 | SELECT | `KEY_BACK` |
 | L1 / LB | `KEY_PAGE_UP` |
 | R1 / RB | `KEY_PAGE_DOWN` |
+| L2 / LT trigger | `KEY_HOME` |
+| R2 / RT trigger | `KEY_END` |
 
 - Hold a direction key and it repeats; the delay and rate are settings.
 - Dead zones follow the range each pad reports, so pads with short or off-centre
@@ -62,6 +66,10 @@ also edit the file by hand; `ZEROCONTROL_CONFIG` selects a different path.
   `BTN_X`, `BTN_Y`) are read as the matching face button. A d-pad that reports
   as a hat switch (`ABS_HAT0X`, `ABS_HAT0Y`), as the Xbox Wireless Controller
   does, works like the stick. Both were checked on the device.
+- Analog triggers press once when pulled past half way and release below about
+  a third. Bluetooth Xbox pads send them as `ABS_BRAKE` (LT) and `ABS_GAS`
+  (RT); USB pads that use `ABS_Z`/`ABS_RZ` for triggers are read the same way.
+  Pads that send digital `BTN_TL2`/`BTN_TR2` buttons work too.
 
 ## How it works
 

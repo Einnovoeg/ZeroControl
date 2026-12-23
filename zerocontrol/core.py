@@ -15,6 +15,11 @@ ABS_Y = "ABS_Y"
 #: Wireless Controller does exactly that on this device (measured).
 ABS_HAT0X = "ABS_HAT0X"
 ABS_HAT0Y = "ABS_HAT0Y"
+#: Analog trigger axes. Bluetooth Xbox pads report LT/RT as ABS_BRAKE and
+#: ABS_GAS; USB xpad pads report them as ABS_Z and ABS_RZ (translated by the
+#: backend to the same two names).
+ABS_BRAKE = "ABS_BRAKE"
+ABS_GAS = "ABS_GAS"
 BTN_DPAD_LEFT = "BTN_DPAD_LEFT"
 BTN_DPAD_RIGHT = "BTN_DPAD_RIGHT"
 BTN_DPAD_UP = "BTN_DPAD_UP"
@@ -25,6 +30,9 @@ BTN_WEST = "BTN_WEST"
 BTN_SOUTH = "BTN_SOUTH"
 BTN_TL = "BTN_TL"
 BTN_TR = "BTN_TR"
+#: Digital lower-trigger buttons, sent by pads that do not use analog axes.
+BTN_TL2 = "BTN_TL2"
+BTN_TR2 = "BTN_TR2"
 BTN_SELECT = "BTN_SELECT"
 BTN_START = "BTN_START"
 
@@ -54,6 +62,8 @@ BUTTON_CONTROLS = {
     BTN_WEST: "y",
     BTN_TL: "lb",
     BTN_TR: "rb",
+    BTN_TL2: "lt",
+    BTN_TR2: "rt",
     BTN_SELECT: "select",
     BTN_START: "start",
     BTN_DPAD_UP: "dpad_up",
@@ -63,6 +73,12 @@ BUTTON_CONTROLS = {
 }
 
 #: Axis direction -> logical control in the settings file.
+#: Trigger axis -> logical control in the settings file.
+TRIGGER_AXES = {
+    ABS_BRAKE: "lt",
+    ABS_GAS: "rt",
+}
+
 AXIS_CONTROLS = {
     (ABS_X, 1): "stick_right",
     (ABS_X, -1): "stick_left",
@@ -107,6 +123,11 @@ class ControllerInputMapper:
     DEFAULT_REPEAT_DELAY = 0.40
     DEFAULT_REPEAT_INTERVAL = 0.12
 
+    # Triggers are one-way axes (rest at 0, full at max). Use a fixed pair of
+    # thresholds with hysteresis so a trigger held halfway does not chatter.
+    TRIGGER_PRESS_THRESHOLD = 0.50
+    TRIGGER_RELEASE_THRESHOLD = 0.30
+
     def __init__(self, config: Config | None = None):
         # Keys held down by buttons, one set per device.
         self.held_keys: dict[str, set[str]] = {}
@@ -116,6 +137,8 @@ class ControllerInputMapper:
         self.axis_state: dict[str, dict[str, int]] = {}
         # Repeat schedule: device_id -> {key: monotonic time of next press}
         self._repeat_due: dict[str, dict[str, float]] = {}
+        # Trigger state: device_id -> {axis name: True while pressed}.
+        self.trigger_active: dict[str, dict[str, bool]] = {}
         self._install_config(config or Config())
 
     # ------------------------------------------------------------------
@@ -127,6 +150,9 @@ class ControllerInputMapper:
         for key, value in getattr(config, "controls", {}).items():
             if key in DEFAULT_CONTROLS and value in KEY_CHOICES:
                 controls[key] = value
+        # The trigger axes look up their key here; button_keys also carries
+        # LT/RT for pads that send BTN_TL2/BTN_TR2 instead of analog axes.
+        self.control_keys = controls
         self.button_keys = {
             button: controls[control]
             for button, control in BUTTON_CONTROLS.items()
@@ -201,6 +227,10 @@ class ControllerInputMapper:
         stick resting near the threshold from chattering. Held direction keys
         repeat through :meth:`repeats`.
         """
+        if axis in TRIGGER_AXES:
+            return self._handle_trigger_axis(
+                device, axis, value, min_val, max_val
+            )
         if axis not in STEERING_AXES:
             return []
         if axis in (ABS_X, ABS_Y) and not self.stick_enabled:
@@ -246,6 +276,41 @@ class ControllerInputMapper:
                 repeats[key] = now + self.repeat_delay
             transitions.append(KeyTransition(key, True))
         return transitions
+
+    def _handle_trigger_axis(
+        self,
+        device: str,
+        axis: str,
+        value: int,
+        min_val: int,
+        max_val: int,
+    ) -> list[KeyTransition]:
+        """Turn an analog trigger position into a press or release edge.
+
+        A trigger rests at its minimum and rises to its maximum, so the level
+        is normalised to 0.0..1.0. The press and release thresholds differ so
+        a trigger held near the middle keeps its state instead of bouncing.
+        """
+        span = max_val - min_val
+        if span <= 0:
+            return []
+        level = max(0.0, min(1.0, (value - min_val) / span))
+        active = self.trigger_active.setdefault(device, {})
+        was_down = active.get(axis, False)
+        if not was_down and level >= self.TRIGGER_PRESS_THRESHOLD:
+            pressed = True
+        elif was_down and level <= self.TRIGGER_RELEASE_THRESHOLD:
+            pressed = False
+        else:
+            return []
+        active[axis] = pressed
+        key = self.control_keys[TRIGGER_AXES[axis]]
+        held = self.held_keys.setdefault(device, set())
+        if pressed:
+            held.add(key)
+        else:
+            held.discard(key)
+        return [KeyTransition(key, pressed)]
 
     @staticmethod
     def _deflection(value: int, min_val: int, max_val: int) -> float | None:
@@ -294,6 +359,7 @@ class ControllerInputMapper:
             set(self.held_keys)
             | set(self.held_axis_keys)
             | set(self.axis_state)
+            | set(self.trigger_active)
             | set(self._repeat_due)
         )
         transitions: list[KeyTransition] = []
@@ -305,6 +371,7 @@ class ControllerInputMapper:
         """Release every key held for *device* (e.g. when the pad disconnects)."""
         transitions: list[KeyTransition] = []
         self._repeat_due.pop(device, None)
+        self.trigger_active.pop(device, None)
 
         if device in self.held_keys:
             for key in list(self.held_keys[device]):
