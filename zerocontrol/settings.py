@@ -41,7 +41,7 @@ OPTION_ROWS = (
     ("repeat", "Hold repeat"),
     ("stick", "Left stick"),
 )
-LABEL_WIDTH = 15
+LABEL_WIDTH = 16
 
 
 def _step(value: float, direction: int, step: float, low: float, high: float) -> float:
@@ -259,7 +259,7 @@ class SettingsState:
 
 
 def _draw(out, state: SettingsState) -> None:
-    screen = "\x1b[2J\x1b[H" + "\r\n".join(state.lines())
+    screen = "\x1b[?25l\x1b[2J\x1b[H" + "\r\n".join(state.lines())
     try:
         out.write(screen)
         out.flush()
@@ -366,6 +366,11 @@ def run(store: ConfigStore | None = None, out=None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        try:
+            out.write("\x1b[?25h")
+            out.flush()
+        except (OSError, ValueError):
+            pass
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
         except (OSError, termios.error):
